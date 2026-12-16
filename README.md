@@ -14,7 +14,7 @@
 
 ## 下载安装
 
-1. 打开本仓库的 **Releases** 页面，下载 `Sketch-Canvas-1.0.0-arm64.zip`。
+1. 打开本仓库的 **Releases** 页面，下载 `Sketch-Canvas-1.0.1-arm64.zip`。
 2. 解压，把 `Sketch Canvas.app` 拖进「应用程序」。
 3. 应用没有签名：**第一次请右键 → 打开**（直接双击会被系统拦下）。
 
