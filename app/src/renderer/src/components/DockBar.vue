@@ -1,0 +1,23 @@
+<script setup lang="ts">
+import Icon from './Icon.vue';
+
+defineProps<{ tool: 'select' | 'pan' | 'link'; zoom: number; canUndo: boolean; canRedo: boolean; shift: number }>();
+const emit = defineEmits<{ 'update:tool': ['select' | 'pan' | 'link']; zoomIn: []; zoomOut: []; fit: []; undo: []; redo: [] }>();
+</script>
+
+<template>
+  <div class="dock" :class="{ shifted: shift > 0 }" :style="shift > 0 ? { left: `calc((100vw - ${shift}px) / 2)` } : undefined" role="toolbar" aria-label="画布工具">
+    <button class="tool" :class="{ on: tool === 'select' }" title="选择（V）" @click="emit('update:tool', 'select')"><Icon name="mouse-pointer-2" /></button>
+    <button class="tool" :class="{ on: tool === 'pan' }" title="平移（H）" @click="emit('update:tool', 'pan')"><Icon name="hand" /></button>
+    <button class="tool" :class="{ on: tool === 'link' }" title="连线工具（L）：从一张页面卡拖到另一张" @click="emit('update:tool', 'link')"><Icon name="link-2" /><span class="lbl">连线</span></button>
+    <span class="sep" />
+    <button class="tool" :disabled="!canUndo" title="撤销（⌘Z）" @click="emit('undo')"><Icon name="undo-2" /></button>
+    <button class="tool" :disabled="!canRedo" title="重做（⇧⌘Z）" @click="emit('redo')"><Icon name="redo-2" /></button>
+    <span class="sep" />
+    <button class="tool" title="缩小（⌘-）" @click="emit('zoomOut')"><Icon name="minus" /></button>
+    <span class="tool pct">{{ Math.round(zoom * 100) }}%</span>
+    <button class="tool" title="放大（⌘+）" @click="emit('zoomIn')"><Icon name="plus" /></button>
+    <span class="sep" />
+    <button class="tool" title="适应全部（⌘0）" @click="emit('fit')"><Icon name="maximize" /><span class="lbl">适应全部</span></button>
+  </div>
+</template>

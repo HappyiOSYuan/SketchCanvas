@@ -1,0 +1,105 @@
+export type Level = 'error' | 'warn' | 'info';
+
+export interface Finding {
+  id: string;
+  level: Level;
+  screen?: string;
+  message: string;
+}
+
+export interface Reasoned { id?: string; value?: string; field?: string; reason?: string; }
+
+export interface Message { component: string; text: string; }
+
+export interface BranchDecl { field: string; values?: (string | number | boolean | null)[] }
+
+export interface ApiRef {
+  ref?: string | number;
+  endpoint?: string;
+  when?: string;
+  params?: Record<string, unknown>;
+  uses?: Record<string, string>;
+  /** 用户确认「这个字段决定跳转」的字段；{field, values} 的 values 手填，优先于文档 */
+  branches?: (string | BranchDecl)[];
+  ignore?: { value: string; field?: string; reason?: string }[];
+  unused?: string[];
+}
+
+export interface Screen {
+  id: string;
+  /** 缺省 = module.name */
+  title?: string;
+  kind: string;
+  draft: string;
+  /** 本页代码目录（相对 repo，不含 ..）；缺省 = module.dir */
+  dir?: string;
+  design: string;
+  prompts?: { do?: string[]; dont?: string[] };
+  apis?: ApiRef[] | 'none';
+  inputs?: { field: string; rules?: string[] }[];
+  messages?: { when?: string; component: string; text: string }[];
+  states?: { loading?: string; empty?: string; error?: string };
+  tests?: string[];
+  tests_skip?: { id: string; reason?: string }[];
+  on?: Record<string, unknown>;
+  open?: { q: string; blocks?: string[] | string }[];
+  note?: string;
+}
+
+export interface Link {
+  from: string;
+  trigger: string;
+  when?: string;
+  action: string;
+  present_style?: string;
+  to?: string;
+  pass?: Record<string, unknown>;
+  returns?: { via?: string; data?: string };
+  message?: Message;
+  deviation?: string | { text?: string; reason?: string; source?: string };
+}
+
+export interface Flow {
+  id: string;
+  name?: string;
+  screens: string[];
+  state?: { key: string; start?: string; show_on?: string; rule?: string }[];
+  interrupts?: { id: string; when?: string; message?: Message; then?: { action?: string; to?: string; [k: string]: unknown } }[];
+  exit?: { trigger?: string; api?: string }[];
+}
+
+export interface Spec {
+  version: number;
+  module: {
+    name: string;
+    repo: string;
+    dir: string;
+    prefix: string;
+    legacy?: string;
+    services?: string[];
+    sources?: { api_doc?: string; tests?: string; tests_sections?: string[] };
+    entries?: { from: string; trigger?: string; to: string; action?: string }[];
+    tests_skip?: { id: string; reason?: string }[];
+  };
+  run?: { stop_at?: string[] };
+  screens: Screen[];
+  links?: Link[];
+  flows?: Flow[];
+  decisions?: { about?: string; text?: string; source?: string }[];
+}
+
+export type Gate = 'design' | 'code' | 'accept';
+export const GATES: Gate[] = ['design', 'code', 'accept'];
+/** 规则所属的门：这一道门之前不计 error。 */
+export const RULE_GATE: Record<string, Gate> = {
+  S01: 'design', S02: 'design', S03: 'design', S04: 'design', S13: 'design',
+  S05: 'code', S06: 'code', S07: 'code', S09: 'code', S14: 'code', S16: 'code',
+  S08: 'accept',
+};
+
+/** 页面类型：暂时只有这两种（用户 2026-12-16） */
+export const KINDS = ['swiftui', 'form'];
+export const ACTIONS = ['push', 'present', 'pop', 'popTo', 'dismiss', 'stay', 'replace_root'];
+export const COMPONENTS = ['top_warning', 'top_failed', 'top_success', 'inline_red', 'alert', 'toast', 'empty_state'];
+export const ON_VALUES = ['keep', 'clear', 'writeback', 'revoke', 'refresh', 'same_as_back', 'n/a'];
+export const PRESENT_STYLES = ['full_screen', 'page_sheet', 'form_sheet', 'over_full_screen'];

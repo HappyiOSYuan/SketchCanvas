@@ -1,0 +1,382 @@
+import { resolve } from 'node:path';
+import { findEntry, valuesOf } from './apidoc.js';
+import type { ApiDoc } from './apidoc.js';
+import { parseWhen } from './check.js';
+import { expandHome } from './load.js';
+import { expandIds } from './tests.js';
+import type { TestItem } from './tests.js';
+import type { TestSuggestion } from './suggest.js';
+import type { ApiRef, BranchDecl, Finding, Flow, Link, Message, Screen, Spec } from './types.js';
+
+export interface PlanContext {
+  apiDoc?: ApiDoc | null;
+  tests?: TestItem[] | null;
+  /** 已存在的类名（GF<prefix><id>ViewController 找到了的页面类名，如 GFXMainInput）；缺省 = 都不存在 */
+  existing?: Set<string> | string[];
+  /** spec.yaml 所在目录，用于草稿图绝对路径 */
+  specDir?: string;
+  /** 就绪检查结果计数 */
+  errors?: number;
+  warns?: number;
+  /** code 门的 error（按页面分组写进 plan.md） */
+  codeQuestions?: Finding[];
+  /** accept 门里 S08 的 error 条数 */
+  acceptS08?: number;
+  suggestions?: TestSuggestion[];
+}
+
+export interface Plan { planMd: string; screens: Record<string, string> }
+
+/** 生成模块骨架的脚本名（在 repo 的 Tools/ 下）；用环境变量 SC_SKELETON_SCRIPT 改成你工程里的脚本。 */
+const GENERATOR = process.env.SC_SKELETON_SCRIPT || 'new_module_swift.sh';
+
+export const className = (spec: Spec, id: string) => `GF${spec.module.prefix}${id}`;
+const dash = (s: string | undefined) => (s && String(s).trim() !== '' ? s : '无');
+
+function fmt(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return v.map(fmt).join('、');
+  if (typeof v === 'object') return Object.entries(v as Record<string, unknown>).map(([k, x]) => `${k}: ${fmt(x)}`).join('；');
+  return String(v);
+}
+
+/** 多行文本放进围栏块，保留原文换行。 */
+function fenced(text: string, indent = ''): string[] {
+  return [`${indent}\`\`\``, ...text.split('\n').map((l) => `${indent}${l}`), `${indent}\`\`\``];
+}
+
+function msgLines(m: Message | undefined, indent = ''): string[] {
+  if (!m) return [];
+  const text = String(m.text ?? '');
+  if (text.includes('\n')) return [`${indent}- 提示组件：${m.component}，原文：`, ...fenced(text, indent + '  ')];
+  return [`${indent}- 提示组件：${m.component}，原文：${text}`];
+}
+
+function arr<T>(v: unknown): T[] { return Array.isArray(v) ? (v as T[]) : []; }
+
+function apis(s: Screen): ApiRef[] { return Array.isArray(s.apis) ? s.apis : []; }
+
+function linkTarget(l: Link): string {
+  return l.to ? `${l.action} ${l.to}` : l.action;
+}
+
+function deviationText(d: Link['deviation']): string {
+  if (!d) return '';
+  if (typeof d === 'string') return d;
+  return [d.text, d.reason && `原因：${d.reason}`, d.source && `出处：${d.source}`].filter(Boolean).join('；');
+}
+
+function linkLines(l: Link, indent = ''): string[] {
+  const out = [`${indent}- 触发：${l.trigger}｜条件：${dash(l.when)}｜动作：${linkTarget(l)}${l.present_style ? `（${l.present_style}）` : ''}`];
+  if (l.pass && Object.keys(l.pass).length) out.push(`${indent}  - 传参：${Object.entries(l.pass).map(([k, v]) => `${k} → ${fmt(v)}`).join('；')}`);
+  if (l.returns) out.push(`${indent}  - 回传：via ${l.returns.via ?? '（未写）'}，data ${l.returns.data ?? '（未写）'}`);
+  if (l.message) out.push(...msgLines(l.message, indent + '  '));
+  if (l.deviation) out.push(`${indent}  - 偏离：${deviationText(l.deviation)}`);
+  return out;
+}
+
+/** 入边：以本页为 to 的连线。 */
+function inLinks(spec: Spec, id: string): Link[] {
+  return arr<Link>(spec.links).filter((l) => l.to === id);
+}
+
+/** 执行顺序：入口 to → 沿 push/present 连线按层广度优先；返回 [可达顺序, 不可达]。 */
+export function executionOrder(spec: Spec): { reachable: string[]; unreachable: string[] } {
+  const ids = spec.screens.map((s) => s.id);
+  const idx = new Map(ids.map((id, i) => [id, i]));
+  const byIdx = (xs: Iterable<string>) => [...new Set(xs)].filter((x) => idx.has(x)).sort((a, b) => idx.get(a)! - idx.get(b)!);
+  const seen = new Set<string>();
+  const reachable: string[] = [];
+  let frontier = byIdx(arr<{ to: string }>(spec.module.entries).map((e) => e.to));
+  while (frontier.length) {
+    const next: string[] = [];
+    for (const id of frontier) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      reachable.push(id);
+    }
+    for (const id of frontier) {
+      for (const l of arr<Link>(spec.links)) {
+        if (l.from === id && l.to && (l.action === 'push' || l.action === 'present') && !seen.has(l.to)) next.push(l.to);
+      }
+    }
+    frontier = byIdx(next).filter((x) => !seen.has(x));
+  }
+  return { reachable, unreachable: ids.filter((id) => !seen.has(id)) };
+}
+
+function testLine(id: string, tests?: TestItem[] | null): string {
+  const t = tests?.find((x) => x.id === id);
+  return t ? `${id}${t.ref ? ` [${t.ref}]` : ''} ${t.text}` : id;
+}
+
+function skipLines(items: { id: string; reason?: string }[] | undefined): string[] {
+  return arr<{ id: string; reason?: string }>(items).map((t) => `- 跳过 ${t.id}：${t.reason ?? '（未写原因）'}`);
+}
+
+function stepDeps(spec: Spec, id: string): string {
+  const parts: string[] = [];
+  for (const e of arr<{ from: string; trigger?: string; to: string }>(spec.module.entries)) {
+    if (e.to === id) parts.push(`入口 ${e.from}（${dash(e.trigger)}）`);
+  }
+  for (const l of inLinks(spec, id)) parts.push(`来自 ${l.from}（${l.trigger}${l.when ? `，${l.when}` : ''}；${l.action}）`);
+  return parts.length ? parts.join('；') : '无';
+}
+
+function screenMd(spec: Spec, s: Screen, ctx: PlanContext): string {
+  const out: string[] = [];
+  const draft = s.draft === 'none' || !s.draft ? '无草稿图' : resolve(ctx.specDir ?? '.', s.draft);
+  out.push(`# ${s.id}（${className(spec, s.id)}）`, '');
+  out.push(`导航标题：${s.title || spec.module.name}｜kind：${s.kind}｜design：${s.design}｜草稿图：${draft}`, '');
+  if (s.note) out.push(`备注：${s.note}`, '');
+
+  out.push('## 提示词', '');
+  const doList = arr<string>(s.prompts?.do);
+  const dontList = arr<string>(s.prompts?.dont);
+  out.push('do：');
+  out.push(...(doList.length ? doList.map((x) => `- ${x}`) : ['- 无']));
+  out.push('dont：');
+  out.push(...(dontList.length ? dontList.map((x) => `- ${x}`) : ['- 无']), '');
+
+  out.push('## 接口', '');
+  const as = apis(s);
+  if (as.length === 0) out.push('无接口', '');
+  const outLinks = arr<Link>(spec.links).filter((l) => l.from === s.id);
+  for (const a of as) {
+    const lk = ctx.apiDoc ? findEntry(ctx.apiDoc, a.ref, a.endpoint) : { entry: undefined };
+    const entry = lk.entry;
+    out.push(`### ${a.endpoint ?? entry?.endpointName ?? '（未写 endpoint）'}（ref ${a.ref ?? '未写'}）`, '');
+    out.push(`- 请求方式：${entry?.method || '未知'}`);
+    out.push(`- when：${dash(a.when)}`);
+    out.push(`- params：${a.params && Object.keys(a.params).length ? Object.entries(a.params).map(([k, v]) => `${k} → ${fmt(v)}`).join('；') : '无'}`);
+    const uses = a.uses && Object.keys(a.uses).length ? Object.entries(a.uses) : [];
+    out.push('- uses：');
+    out.push(...(uses.length ? uses.map(([k, v]) => `  - ${k} → ${fmt(v)}`) : ['  - 无']));
+    out.push(`- unused：${arr<string>(a.unused).length ? arr<string>(a.unused).join('、') : '无'}`);
+    const branches = arr<string | BranchDecl>(a.branches).map((b) => (typeof b === 'string' ? { field: b } : { field: String(b?.field ?? ''), values: b?.values?.map((v) => String(v)) })).filter((b) => b.field);
+    if (branches.length) {
+      out.push('- branches：');
+      for (const { field, values: manual } of branches) {
+        const doc = entry?.fields.find((f) => f.name === field);
+        const ignores = arr<{ value: string; field?: string; reason?: string }>(a.ignore).filter((i) => !i.field || i.field === field);
+        const linkVals = new Map<string, Link[]>();
+        for (const l of outLinks) {
+          for (const [f, v] of parseWhen(l.when ?? '')) {
+            if (f !== field) continue;
+            if (!linkVals.has(v)) linkVals.set(v, []);
+            linkVals.get(v)!.push(l);
+          }
+        }
+        const values = [...new Set([
+          ...(manual?.length ? manual : doc ? valuesOf(doc.desc) : []),
+          ...linkVals.keys(),
+          ...ignores.map((i) => String(i.value)),
+        ])];
+        for (const v of values) {
+          const ls = linkVals.get(v) ?? [];
+          const ig = ignores.find((i) => String(i.value) === v) ?? ignores.find((i) => String(i.value) === '*');
+          const parts: string[] = [];
+          for (const l of ls) parts.push(`${linkTarget(l)}（触发：${l.trigger}）`);
+          if (!ls.length && ig) parts.push(`忽略：${ig.reason ?? '（未写原因）'}`);
+          if (!parts.length) parts.push('无连线、未忽略');
+          out.push(`  - ${field}=${v} → ${parts.join('；')}`);
+        }
+        const star = ignores.find((i) => String(i.value) === '*');
+        if (star && !values.includes('*')) out.push(`  - ${field}=* → 忽略：${star.reason ?? '（未写原因）'}`);
+      }
+    }
+    out.push('');
+  }
+
+  out.push('## 输入规则', '');
+  const inputs = arr<{ field: string; rules?: string[] }>(s.inputs);
+  out.push(...(inputs.length ? inputs.map((i) => `- ${i.field}：${arr<string>(i.rules).join('、') || '无'}`) : ['- 无']), '');
+
+  out.push('## 提示', '');
+  const msgs = arr<{ when?: string; component: string; text: string }>(s.messages);
+  if (!msgs.length) out.push('- 无');
+  for (const m of msgs) {
+    out.push(`- 时机：${dash(m.when)}｜组件：${m.component}`);
+    const text = String(m.text ?? '');
+    if (text.includes('\n')) { out.push('  原文：', ...fenced(text, '  ')); } else out.push(`  原文：${text}`);
+  }
+  out.push('');
+
+  out.push('## states', '');
+  const st = s.states ?? {};
+  out.push(`- loading：${dash(st.loading)}`, `- empty：${dash(st.empty)}`, `- error：${dash(st.error)}`, '');
+
+  out.push('## 返回行为 on', '');
+  const on = Object.entries(s.on ?? {});
+  out.push(...(on.length ? on.map(([k, v]) => `- ${k}：${fmt(v)}`) : ['- 无']), '');
+
+  out.push('## 出边', '');
+  if (!outLinks.length) out.push('- 无');
+  for (const l of outLinks) out.push(...linkLines(l));
+  out.push('');
+
+  out.push('## 入边', '');
+  const entriesIn = arr<{ from: string; trigger?: string; to: string; action?: string }>(spec.module.entries).filter((e) => e.to === s.id);
+  const ins = inLinks(spec, s.id);
+  if (!entriesIn.length && !ins.length) out.push('- 无');
+  for (const e of entriesIn) out.push(`- 入口：${e.from}｜触发：${dash(e.trigger)}｜动作：${dash(e.action)}`);
+  for (const l of ins) {
+    out.push(`- 来自 ${l.from}｜触发：${l.trigger}｜条件：${dash(l.when)}｜动作：${l.action}`);
+    if (l.pass && Object.keys(l.pass).length) out.push(`  - 本页接收参数：${Object.entries(l.pass).map(([k, v]) => `${k} → ${fmt(v)}`).join('；')}`);
+    if (l.returns) out.push(`  - 回传：via ${l.returns.via ?? '（未写）'}，data ${l.returns.data ?? '（未写）'}`);
+  }
+  out.push('');
+
+  out.push('## 所属流程', '');
+  const flows = arr<Flow>(spec.flows).filter((f) => arr<string>(f.screens).includes(s.id));
+  if (!flows.length) out.push('- 无');
+  for (const f of flows) {
+    out.push(`- 流程 ${f.id}${f.name ? `（${f.name}）` : ''}`);
+    for (const st2 of arr<NonNullable<Flow['state']>[number]>(f.state)) {
+      out.push(`  - 共享状态 ${st2.key}：show_on：${dash(st2.show_on)}${st2.rule ? `；rule：${st2.rule}` : ''}`);
+    }
+    for (const it of arr<NonNullable<Flow['interrupts']>[number]>(f.interrupts)) {
+      out.push(`  - 中断 ${it.id}：when：${dash(it.when)}；then：${fmt(it.then)}`);
+      if (it.message) out.push(...msgLines(it.message, '    '));
+    }
+    for (const ex of arr<NonNullable<Flow['exit']>[number]>(f.exit)) {
+      out.push(`  - 退出：${dash(ex.trigger)}${ex.api ? `；api：${ex.api}` : ''}`);
+    }
+  }
+  out.push('');
+
+  out.push('## 测试条目', '');
+  const ids = expandIds(arr<string>(s.tests));
+  out.push(...(ids.length ? ids.map((id) => `- ${testLine(id, ctx.tests)}`) : ['- 无']));
+  out.push(...skipLines(s.tests_skip), '');
+
+  out.push('## 未决', '');
+  const open = arr<{ q: string; blocks?: string[] | string }>(s.open);
+  out.push(...(open.length ? open.map((o) => `- ${o.q}${o.blocks ? `（卡住：${fmt(o.blocks)}）` : ''}`) : ['- 无']), '');
+  return out.join('\n');
+}
+
+export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
+  const m = spec.module;
+  const existing = new Set(ctx.existing ?? []);
+  const errors = ctx.errors ?? 0;
+  const warns = ctx.warns ?? 0;
+  const linkCount = arr<Link>(spec.links).length;
+  const p: string[] = [];
+  p.push(`# 执行计划：${m.name}`, '');
+
+  p.push('## 1. 概况', '');
+  if (errors > 0) p.push(`未就绪：${errors} 个 error，见 report.md`, '');
+  p.push(`- 模块名：${m.name}`, `- repo：${m.repo}`, `- dir：${m.dir}`, `- 页面数：${spec.screens.length}`, `- 连线数：${linkCount}`, `- 就绪检查：${errors} 个 error，${warns} 个 warn`, '');
+
+  p.push('## 2. 骨架命令', '');
+  const repoAbs = expandHome(m.repo);
+  const todo = spec.screens.filter((s) => !existing.has(className(spec, s.id)));
+  if (todo.length === 0) p.push('无需生成', '');
+  else {
+    const groups = new Map<string, Screen[]>();
+    for (const s of todo) {
+      const d = s.dir ?? m.dir;
+      if (!groups.has(d)) groups.set(d, []);
+      groups.get(d)!.push(s);
+    }
+    p.push('在 repo 根目录执行：', '', '```');
+    for (const [d, ss] of groups) p.push(`Tools/${GENERATOR} ${ss.map((s) => m.prefix + s.id).join(',')} ${resolve(repoAbs, d)}`);
+    p.push('```', '');
+  }
+  p.push('类名：');
+  for (const s of spec.screens) p.push(`- ${className(spec, s.id)}${existing.has(className(spec, s.id)) ? '（已存在，跳过）' : ''}`);
+  p.push('', '提醒：脚本不改 pbxproj，需要手动加；新文件要 svn add。', '');
+
+  p.push('## 3. 需注册的服务', '');
+  const services = arr<string>(m.services);
+  p.push(services.length ? services.map((x) => `- ${x}`).join('\n') : '无', '');
+
+  p.push('## 4. 方向门', '');
+  const dir = spec.screens.filter((s) => s.design === 'directions');
+  if (dir.length) {
+    p.push('这些页面先派设计，一次性停下等用户选方向：', '');
+    for (const s of dir) p.push(`- ${s.id}（${className(spec, s.id)}）`);
+    p.push('');
+  } else p.push('无，全部照草稿直接做', '');
+
+  p.push('## 5. 执行顺序', '');
+  const flows = arr<Flow>(spec.flows);
+  let n = 0;
+  if (flows.length) {
+    p.push(`${n}. 第 0 步「流程层」（共享状态先做，页面再用）`);
+    for (const f of flows) {
+      p.push(`   - 流程 ${f.id}${f.name ? `（${f.name}）` : ''}：页面 ${arr<string>(f.screens).join('、')}`);
+      for (const st of arr<NonNullable<Flow['state']>[number]>(f.state)) {
+        p.push(`     - state ${st.key}：start：${dash(st.start)}；show_on：${dash(st.show_on)}${st.rule ? `；rule：${st.rule}` : ''}`);
+      }
+      for (const it of arr<NonNullable<Flow['interrupts']>[number]>(f.interrupts)) {
+        p.push(`     - interrupt ${it.id}：when：${dash(it.when)}；then：${fmt(it.then)}`);
+        if (it.message) p.push(`       message：${it.message.component}｜${String(it.message.text).replace(/\n/g, '\\n')}`);
+      }
+      for (const ex of arr<NonNullable<Flow['exit']>[number]>(f.exit)) {
+        p.push(`     - exit：${dash(ex.trigger)}${ex.api ? `；api：${ex.api}` : ''}`);
+      }
+    }
+  }
+  const { reachable, unreachable } = executionOrder(spec);
+  const byId = new Map(spec.screens.map((s) => [s.id, s]));
+  const step = (id: string, tag = '') => {
+    n++;
+    const s = byId.get(id)!;
+    p.push(`${n}. ${id}｜${className(spec, id)}｜kind：${s.kind}｜design：${s.design}｜依赖：${stepDeps(spec, id)}｜screens/${id}.md${tag}`);
+  };
+  for (const id of reachable) step(id);
+  for (const id of unreachable) step(id, '｜入口不可达');
+  p.push('');
+
+  p.push('## 6. 测试条目', '');
+  for (const s of spec.screens) {
+    const ids = expandIds(arr<string>(s.tests));
+    p.push(`- ${s.id}：${ids.length ? ids.join('、') : '无'}`);
+    for (const t of arr<{ id: string; reason?: string }>(s.tests_skip)) p.push(`  - 跳过 ${t.id}：${t.reason ?? '（未写原因）'}`);
+  }
+  const ms = arr<{ id: string; reason?: string }>(m.tests_skip);
+  p.push('', '模块级 tests_skip：');
+  p.push(...(ms.length ? ms.map((t) => `- ${t.id}：${t.reason ?? '（未写原因）'}`) : ['- 无']), '');
+
+  p.push('## 7. 决策记录', '');
+  p.push('完成后由主控写进 trunk `.agents/MEMORY.md`。', '');
+  const ds = arr<{ about?: string; text?: string; source?: string }>(spec.decisions);
+  p.push(...(ds.length ? ds.map((d) => `- ${dash(d.about)}：${dash(d.text)}（${dash(d.source)}）`) : ['- 无']), '');
+
+  p.push('## 8. 未决问题', '');
+  const opens: string[] = [];
+  for (const s of spec.screens) for (const o of arr<{ q: string; blocks?: string[] | string }>(s.open)) opens.push(`- ${s.id}：${o.q}${o.blocks ? `（卡住：${fmt(o.blocks)}）` : ''}`);
+  p.push(...(opens.length ? opens : ['无']), '');
+
+  p.push('## 9. 写代码前要问的问题（code 门）', '');
+  const qs = ctx.codeQuestions ?? [];
+  if (!qs.length) p.push('无', '');
+  else {
+    p.push('执行 skill 会把这些改写成选择题问用户：', '');
+    const order = [...spec.screens.map((s) => s.id), ''];
+    for (const sid of order) {
+      const g = qs.filter((f) => (f.screen ?? '') === sid);
+      if (!g.length) continue;
+      p.push(`### ${sid || '模块 / 流程'}`, '');
+      for (const f of g) p.push(`- [${f.id}] ${f.message}`);
+      p.push('');
+    }
+  }
+
+  p.push('## 10. 验收前要确认（accept 门）', '');
+  p.push(`- S08：${ctx.acceptS08 ?? 0} 条测试条目未挂到页面`, '');
+  const sg = ctx.suggestions ?? [];
+  if (sg.length) {
+    p.push('建议挂载：', '', '| 测试 | 建议页面 | 依据 |', '|---|---|---|');
+    for (const g of sg) p.push(`| ${g.testId} | ${g.screen ?? '（无建议）'} | ${g.screen ? g.reasons.join('；').replace(/\|/g, '/') : '低于阈值或并列，不硬猜'} |`);
+    p.push('');
+  }
+
+  const screens: Record<string, string> = {};
+  for (const s of spec.screens) screens[s.id] = screenMd(spec, s, ctx);
+  return { planMd: p.join('\n'), screens };
+}

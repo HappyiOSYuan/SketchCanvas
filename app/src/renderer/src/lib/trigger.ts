@@ -1,0 +1,49 @@
+/** 连线「触发」：spec 里仍是一个字符串，表单用「类型 + 名称」填，两者互相转换。 */
+export type TriggerKind = 'button' | 'navbar' | 'row' | 'blur' | 'back' | 'custom';
+
+export type RowPart = 'whole' | 'arrow';
+
+export interface TriggerParts { kind: TriggerKind; name: string; rowPart?: RowPart }
+
+export const TRIGGER_KINDS: { kind: TriggerKind; label: string; needsName: boolean; nameLabel: string; placeholder: string; missing: string }[] = [
+  { kind: 'button', label: '点击按钮', needsName: true, nameLabel: '按钮名', placeholder: '按钮名，如 继续选择', missing: '请填按钮名' },
+  { kind: 'navbar', label: '导航栏按钮', needsName: true, nameLabel: '按钮名', placeholder: '按钮名，如 确定', missing: '请填导航栏按钮名' },
+  { kind: 'row', label: '点击行', needsName: true, nameLabel: '行描述', placeholder: '可空，如 叶子类别', missing: '' },
+  { kind: 'blur', label: '输入框失焦', needsName: true, nameLabel: '输入框名', placeholder: '输入框名，如 数量', missing: '请填输入框名' },
+  { kind: 'back', label: '返回 / 关闭', needsName: false, nameLabel: '', placeholder: '', missing: '' },
+  { kind: 'custom', label: '自定义', needsName: true, nameLabel: '触发', placeholder: '自由文本', missing: '请填触发' },
+];
+
+export function triggerKindInfo(kind: TriggerKind) { return TRIGGER_KINDS.find((k) => k.kind === kind)!; }
+
+/** 类型 + 名称 → spec 字符串；必填的名称为空时返回 ''（表示还没填完）。 */
+export function formatTrigger(kind: TriggerKind, name: string, rowPart: RowPart = 'whole'): string {
+  const n = name.trim();
+  switch (kind) {
+    case 'button': return n ? `「${n}」` : '';
+    case 'navbar': return n ? `导航栏「${n}」` : '';
+    case 'row': return rowPart === 'arrow' ? '行箭头' : n ? `点${n}` : '行点击';
+    case 'blur': return n ? `${n}失焦` : '';
+    case 'back': return '返回';
+    case 'custom': return name;
+  }
+}
+
+/** spec 字符串 → 类型 + 名称；认不出的一律「自定义」并保留原文（不改写）。 */
+export function parseTrigger(trigger: string): TriggerParts {
+  const s = trigger ?? '';
+  const custom: TriggerParts = { kind: 'custom', name: s };
+  if (s === '') return { kind: 'button', name: '' };
+  let m: RegExpExecArray | null;
+  let parts: TriggerParts | null = null;
+  if (s === '行箭头') parts = { kind: 'row', rowPart: 'arrow', name: '' };
+  else if (s === '返回') parts = { kind: 'back', name: '' };
+  else if (s === '行点击') parts = { kind: 'row', name: '' };
+  else if ((m = /^导航栏「([^「」]+)」$/.exec(s))) parts = { kind: 'navbar', name: m[1] };
+  else if ((m = /^「([^「」]+)」$/.exec(s))) parts = { kind: 'button', name: m[1] };
+  else if ((m = /^点(?!击)(.+)$/.exec(s))) parts = { kind: 'row', name: m[1] };
+  else if ((m = /^([^「」或+]+)失焦$/.exec(s))) parts = { kind: 'blur', name: m[1] };
+  // 保险：格式化回来必须逐字相同，否则当自定义
+  if (parts && formatTrigger(parts.kind, parts.name, parts.rowPart) === s) return parts;
+  return custom;
+}

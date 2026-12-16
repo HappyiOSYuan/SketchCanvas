@@ -1,0 +1,21 @@
+appId: local.sketchcanvas.app
+productName: Sketch Canvas
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - "!**/*.map"
+  - "!**/test/**"
+  - "!**/*.test.*"
+extraResources:
+  - from: resources/navtitle
+    to: navtitle
+mac:
+  target:
+    - target: dir
+      arch: [arm64]
+  icon: build/icon.icns
+  identity: null
+  category: public.app-category.developer-tools

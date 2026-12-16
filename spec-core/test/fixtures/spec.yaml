@@ -1,0 +1,4 @@
+version: 1
+module: { name: 测试, repo: ., dir: Modules/X, prefix: X }
+screens:
+  - { id: A, title: A, kind: form, draft: none, design: direct, note: 无图, apis: none, on: { back: keep } }

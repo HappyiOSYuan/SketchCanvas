@@ -1,0 +1,139 @@
+/** S04 的消息里取出「哪个字段、哪个取值缺连线」；取值为空（null）时 value 为 'null'。 */
+export function parseS04(message: string): { field: string; value: string } | null {
+  const m = /的 (\S+) 可能(?:为 (\S+)，但没有|为空（null）)/.exec(message);
+  return m ? { field: m[1], value: m[2] ?? 'null' } : null;
+}
+
+/** 条件文字：null 取值写成「字段 为空」（检查器认得这种写法），其余写成「字段=值」。 */
+export function whenFor(field: string, value: string): string {
+  return value === 'null' ? `${field} 为空` : `${field}=${value}`;
+}
+
+// ---------- 检查消息改写成大白话 ----------
+
+export interface PlainFinding { id: string; screen?: string; message: string }
+
+const MODULE_FIELD: Record<string, string> = { name: '模块名', repo: 'trunk 路径', dir: '代码目录', prefix: '类名前缀' };
+const SCREEN_FIELD: Record<string, string> = { id: '页面名称', kind: '页面类型', draft: '草稿图', design: '设计方式', title: '导航标题' };
+const STATE_NAME: Record<string, string> = { loading: '加载中', empty: '空态', error: '出错' };
+export const DIR_HINT = '代码目录要选 trunk 里的文件夹';
+
+/** 去掉「留到 X 门：」和「<页面>：」前缀，只留规则本身说的话。 */
+export function bareMessage(f: PlainFinding): string {
+  const m = f.message.replace(/^留到 \w+ 门：/, '');
+  return f.screen && m.startsWith(`${f.screen}：`) ? m.slice(f.screen.length + 1) : m;
+}
+
+function rewrite(id: string, m: string): string | null {
+  let r: RegExpExecArray | null;
+  switch (id) {
+    case 'S01':
+      if (/^(module\.)?dir 必填$/.test(m) || /^dir 必须是非空的相对路径/.test(m) || /^dir「.*」必须是相对 repo/.test(m)) return DIR_HINT;
+      if ((r = /^module\.(\w+) 必填$/.exec(m))) return `模块信息里还没填「${MODULE_FIELD[r[1]] ?? r[1]}」`;
+      if ((r = /^(id|kind|draft|design|title) 必填$/.exec(m))) return `「${SCREEN_FIELD[r[1]]}」还没填`;
+      if (/^页面还没起名（会成为类名/.test(m)) return '这页还叫 PageN，给它起个名字（会成为类名）';
+      if (/^module\.dir .* 已有代码/.test(m)) return '代码目录里已经有这个模块的代码，新页面会建进去；要做新模块就换个目录';
+      if (m === '有页面缺少 id') return '有一张页面还没起名字';
+      if ((r = /^页面 id 重复：(.+)$/.exec(m))) return `页面名称 ${r[1]} 重复了，改一个`;
+      if (m === 'screens 必须是非空列表') return '还没有页面：粘贴或拖入草稿图来建页面';
+      if (m === 'version 必须为 1') return '需求包版本号要写 version: 1';
+      if (m === 'spec.yaml 顶层必须是一个映射') return 'spec.yaml 的结构不对，用文本编辑器打开检查';
+      if ((r = /^kind「(.+?)」不在枚举/.exec(m))) return `页面类型「${r[1]}」不在可选范围里，重新选一个`;
+      if (/^design 只能是/.test(m)) return '设计方式只能是 direct（照草稿做）或 directions（先出方向）';
+      if (/^draft: none 时必须在 note 说明原因/.test(m)) return '这页没有草稿图，要在备注里写原因';
+      if ((r = /^草稿图不存在：(.+)$/.exec(m))) return `草稿图文件不见了（${r[1]}）：重新选择，或粘贴替换`;
+      if ((r = /^on\.(\w+) 的值「(.+?)」/.exec(m))) return `返回行为里「${r[1]}」写成了「${r[2]}」，要从列表里选`;
+      if (/^on\.return_from_child 只能是/.test(m)) return '子页返回本页时只能选 keep / refresh / writeback';
+      if ((r = /^links\[(\d+)\]：trigger 必填$/.exec(m))) return `第 ${Number(r[1]) + 1} 条连线要写触发（按钮名 / 行点击 / 失焦…）`;
+      if ((r = /^links\[(\d+)\]：from「(.*)」不是已有页面/.exec(m))) return `第 ${Number(r[1]) + 1} 条连线的起点页「${r[2]}」不存在`;
+      if ((r = /^links\[(\d+)\]：action「(.*)」不在枚举/.exec(m))) return `第 ${Number(r[1]) + 1} 条连线的动作「${r[2]}」不在可选范围里`;
+      if ((r = /^links\[(\d+)\]（.*）：(\w+) 必须写 to$/.exec(m))) return `第 ${Number(r[1]) + 1} 条连线是 ${r[2]}，要选一个目标页`;
+      if ((r = /^links\[(\d+)\]（.*）：to「(.*)」不是已有页面/.exec(m))) return `第 ${Number(r[1]) + 1} 条连线的目标页「${r[2]}」不存在，重新选`;
+      if ((r = /^links\[(\d+)\]（.*）：present_style 仅用于 present/.exec(m))) return `第 ${Number(r[1]) + 1} 条连线的弹出样式只能用在 present 上，且要从列表里选`;
+      if ((r = /^flow (\S+)：screens 里的「(.*)」不是已有页面/.exec(m))) return `流程 ${r[1]} 里的页面「${r[2]}」不存在`;
+      if ((r = /^flow (\S+)：interrupt (\S+) 的 then\.to「(.*)」不是已有页面/.exec(m))) return `流程 ${r[1]} 的中断 ${r[2]} 要去的页面「${r[3]}」不存在`;
+      if ((r = /^entries：to「(.*)」不是已有页面/.exec(m))) return `入口指向的页面「${r[1]}」不存在`;
+      if ((r = /^flow id 重复：(.+)$/.exec(m))) return `流程 ${r[1]} 重复了，改一个名字`;
+      return null;
+    case 'S02':
+      return '还没选这页调哪些接口（不调接口就点「本页没有接口」）';
+    case 'S03':
+      if (m.startsWith('没有配置 module.sources.api_doc')) return '还没选接口文档：在「更多 › 接口与清单」里选';
+      if ((r = /^源文件不存在：(.+)$/.exec(m))) return `接口文档找不到：${r[1]}（在「更多 › 接口与清单」里换一个）`;
+      if (/^apis 里有条目既没写 ref 也没写 endpoint/.test(m)) return '有一个接口没选清楚，删掉后重新选';
+      if ((r = /^(.+?)：接口文档里找不到 (.+)$/.exec(m))) return `接口文档里找不到 ${r[2]}，换一个接口`;
+      if ((r = /^(.+?)：接口文档里没有第 (.+) 条$/.exec(m))) return `接口文档里没有第 ${r[2]} 条，重新选接口`;
+      if ((r = /^(.+?)：ref (.+?) 对应的接口是 (.+?)，与 endpoint (.+?) 不一致$/.exec(m))) return `接口编号 ${r[2]} 对应的是 ${r[3]}，和 ${r[4]} 对不上，重新选接口`;
+      if ((r = /^(.+?)：(.+) 在文档里出现 \d+ 处/.exec(m))) return `${r[2]} 在接口文档里有好几条，重新选一次来指定哪一条`;
+      if ((r = /^(.+?)：没有写 ref 或 endpoint$/.exec(m))) return '有一个接口没选清楚，删掉后重新选';
+      return null;
+    case 'S04':
+      if ((r = /^(.+?) 的 (\S+) 可能为空（null），但没有/.exec(m))) return `${r[1]} 返回 ${r[2]} 为空时去哪页：拉一条连线，或标为忽略`;
+      if ((r = /^(.+?) 的 (\S+) 可能为 (\S+)，但没有/.exec(m))) return `${r[1]} 返回 ${r[2]}=${r[3]} 时去哪页：拉一条连线，或标为忽略`;
+      if ((r = /^(.+?) 的 branches 声明了 (\S+)，但文档返回表里没有/.exec(m))) return `${r[1]} 的返回里没有「${r[2]}」这个字段：手填它的取值，或取消「这个字段决定跳转」`;
+      if ((r = /^(.+?) 的 (\S+) 被声明为分支字段，但文档(?:未给出返回字段表|未列出取值)/.exec(m))) return `${r[1]} 的「${r[2]}」文档没列出取值：手填取值，或取消「这个字段决定跳转」`;
+      return null;
+    case 'S13':
+      if ((r = /^links\[(\d+)\]（.*）：deviation 没写原因$/.exec(m))) return `这条连线要写原因（第 ${Number(r[1]) + 1} 条的「偏离」说明）`;
+      if ((r = /^(.+?) 的 ignore (.*?) 没写原因/.exec(m))) return `这条忽略要写原因（${r[1]} 的 ${r[2] || '这个取值'}）`;
+      if ((r = /^(.+?)：tests_skip (\S+) 没写原因$/.exec(m))) return `跳过测试 ${r[2]} 要写原因`;
+      return null;
+    case 'S05':
+      if (m.startsWith('on.back')) return '还没写返回时数据怎么处理';
+      if (m.startsWith('有「确定」类触发的连线')) return '这页有「确定」类按钮，还没写点确定后数据怎么处理';
+      if (m.startsWith('本页有 push / present 出去的子页')) return '还没写从子页回到本页时数据怎么处理（保留 / 刷新 / 写回）';
+      return null;
+    case 'S06':
+      if ((r = /^(\w+) 页必须写 states\.(\w+)$/.exec(m))) return `${r[1]} 页要写「${STATE_NAME[r[2]] ?? r[2]}」时显示什么`;
+      if (m === '有接口的页面必须写 states.error') return '这页有接口，要写接口出错时显示什么';
+      if ((r = /^states\.(\w+) 用的是默认值$/.exec(m))) return `「${STATE_NAME[r[1]] ?? r[1]}」还是默认写法，确认一下`;
+      return null;
+    case 'S07':
+      if ((r = /^(.+?) 的 component「(.*)」不在枚举/.exec(m))) return `提示文案的样式「${r[2]}」不在可选范围里，重新选`;
+      if (/的 text 不能为空/.test(m)) return '有一条提示文案没写内容';
+      return null;
+    case 'S08':
+      if ((r = /^源文件不存在：(.+)$/.exec(m))) return `测试清单找不到：${r[1]}（在「更多 › 接口与清单」里换一个）`;
+      if ((r = /^(T\d+)（.*?）没挂到任何页面的 tests，也不在 tests_skip 里：(.*)$/.exec(m))) return `测试 ${r[1]} 还没挂到页面，也没标为跳过：${r[2]}`;
+      if ((r = /^tests 里的 (\S+) 不在清单/.exec(m))) return `页面上挂的测试 ${r[1]} 不在清单里`;
+      return null;
+    case 'S09':
+      if ((r = /^flow (\S+)：state (\S+) 缺 start$/.exec(m))) return `流程 ${r[1]} 的「${r[2]}」还没写从哪儿开始`;
+      if ((r = /^flow (\S+)：state (\S+) 缺 show_on$/.exec(m))) return `流程 ${r[1]} 的「${r[2]}」还没写在哪些页面显示`;
+      if ((r = /^flow (\S+)：interrupt (\S+) 缺 then\.action$/.exec(m))) return `流程 ${r[1]} 的中断 ${r[2]} 还没写之后做什么`;
+      if ((r = /^flow (\S+)：exit\.api (\S+) 在接口文档里找不到$/.exec(m))) return `流程 ${r[1]} 退出时调的接口 ${r[2]} 在接口文档里找不到`;
+      return null;
+    case 'S10':
+      if ((r = /^links\[(\d+)\]：(\S+) popTo (\S+)，但/.exec(m))) return `第 ${Number(r[1]) + 1} 条连线：${r[2]} 返回到 ${r[3]}，但从入口走不到那里，检查一下`;
+      if ((r = /^links\[(\d+)\]（.*）：returns 缺 via$/.exec(m))) return `第 ${Number(r[1]) + 1} 条连线写了回传，但没写通过什么回调`;
+      return null;
+    case 'S11':
+      if ((r = /^entries：在 module\.repo 下找不到 (\S+)\.swift/.exec(m))) return `在 trunk 里找不到入口类 ${r[1]}，检查类名`;
+      return null;
+    case 'S12':
+      if ((r = /^\S+ 未决：(.*)$/.exec(m))) return `未决问题：${r[1]}`;
+      return null;
+    case 'S14':
+      if ((r = /^输入「(.*)」带 judge_on_blur 会调接口，但本页没有接口$/.exec(m))) return `输入项「${r[1]}」失焦要调接口，但这页还没选接口`;
+      return null;
+    case 'S15':
+      if ((r = /^(.+?) 返回 (.+?) 未说明用途/.exec(m))) return `${r[1]} 返回的 ${r[2]} 还没说明用途（写进「用途」，或标为不用）`;
+      return null;
+    case 'S16':
+      if ((r = /^(.+?) 缺少必填入参 (.+?)，请在 params/.exec(m))) return `${r[1]} 的必填入参 ${r[2]} 还没写值从哪来`;
+      return null;
+    default:
+      return null;
+  }
+}
+
+/** 检查结果给用户看的话：按规则编号 + 消息模式改写；没覆盖到的原样（去掉页面前缀）显示。 */
+export function plainMessage(f: PlainFinding): string {
+  const body = bareMessage(f);
+  return rewrite(f.id, body) ?? body;
+}
+
+/** 悬停提示：规则编号 + 检查器的原话。 */
+export function findingTitle(f: PlainFinding): string {
+  return `规则 ${f.id}｜${f.message}`;
+}

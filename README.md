@@ -1,0 +1,107 @@
+# Sketch Canvas
+
+给 iOS（Swift VIPER）工程**新建模块**用的「需求包」画布 + 执行流程。
+
+在画布上贴草稿图、选接口、连页面跳转，生成一份结构化的**需求包**（`spec.yaml` + `drafts/`）；然后复制一句「开工指令」，粘贴到你 iOS 工程里的 AI 会话，AI 按需求包和执行流程（读包 → 检查 → 骨架 → 设计 → 逐页编码 → 验收）把模块做出来。需求包是唯一的真相源，画布只负责把它写对。
+
+> **English summary.** Sketch Canvas is a macOS desktop app (Electron + Vue 3 + TypeScript + Vue Flow) for writing a requirements bundle (`spec.yaml` + draft screenshots) for a *new* iOS (Swift VIPER) module: paste draft images, pick APIs from your API doc, draw navigation links, and pass three readiness gates (design / code / accept). One click copies a kickoff prompt for your AI coding session. The `spec-core` package (Node 22, TypeScript) provides the bundle types, loader, readiness checker and plan generator, and also works as a CLI. Download the Apple Silicon build from GitHub Releases (unsigned: right-click, Open, the first time).
+
+![画布：三个页面与连线](docs/images/03-canvas.png)
+
+开场动画：
+
+![开场动画 1](docs/images/splash-1.png) ![开场动画 2](docs/images/splash-2.png) ![开场动画 3](docs/images/splash-3.png)
+
+## 下载安装
+
+1. 打开本仓库的 **Releases** 页面，下载 `Sketch-Canvas-1.0.0-arm64.zip`。
+2. 解压，把 `Sketch Canvas.app` 拖进「应用程序」。
+3. 应用没有签名：**第一次请右键 → 打开**（直接双击会被系统拦下）。
+
+限制：仅 macOS、仅 Apple Silicon（arm64）。
+
+## 使用流程
+
+1. **新建 / 打开需求包**：新建时填 iOS 工程根目录、模块名、类名前缀；也可以打开任意含 `spec.yaml` 的文件夹（`examples/demo/` 是一个现成的示例）。
+
+   ![开始页](docs/images/01-start.png)
+
+2. **贴草稿图**：把草稿截图粘贴到画布，每张图成为一个页面；会自动识别导航标题（macOS Vision 文字识别），填页面名和标题。
+
+   ![粘贴草稿图](docs/images/02-paste-draft.png)
+
+3. **选接口、连线**：每个页面选它调用的接口（接口文档里的条目），拖线表示页面跳转，填触发方式、跳转方式（push / present / popTo……）和返回行为。
+
+   ![选接口](docs/images/04-api.png)
+   ![连线](docs/images/05-link.png)
+
+4. **过设计门**：顶部「设计门」显示还差什么，点开是一张待办清单，逐项补齐直到 0 错。
+
+   ![待办](docs/images/06-todo.png)
+
+5. **复制开工指令**：设计门通过后点「复制开工指令」，粘贴到 iOS 工程里的 AI 会话。
+
+   ![开工指令](docs/images/07-kickoff.png)
+
+6. **AI 执行**：执行流程写在 `skill/SKILL.md`。仓库里提供的是通用模板 `skill/SKILL.template.md`：把它复制为 `skill/SKILL.md`，再把其中 `<尖括号>` 占位（骨架脚本、设计与编码派工方式、评审、编译、安装命令等）改成你自己工程的做法。开工指令里固定引用 `skill/SKILL.md`，所以需要克隆本仓库并安装 spec-core 依赖：
+
+   ```bash
+   git clone <本仓库地址> ~/Documents/SketchCanvas   # 或任意目录
+   cd spec-core && npm i
+   ```
+
+   打包版的应用在找 `skill/SKILL.md` 时读环境变量 `SKETCH_CANVAS_HOME`（克隆目录）；没设置就用 `~/Documents/SketchCanvas`。从源码运行时就是仓库目录本身。
+
+## 需求包格式与三道门
+
+- 格式见 [`docs/SPEC_FORMAT.md`](docs/SPEC_FORMAT.md)。一个模块一个包：`spec.yaml`（唯一真相源）、`drafts/<页面id>.png`、`report.md`（检查输出，自动生成）。
+- 三道门，逐步收紧：
+  - **design**：页面、草稿、连线、接口、用户声明的跳转分支齐全，可以开始建骨架、出设计；
+  - **code**：再加上返回行为、提示、状态、流程等，可以开始写代码；
+  - **accept**：再加上测试清单条目都挂到页面，可以验收。
+- 画布只保证 design 门；后两道门由执行流程在停点里向你提问补齐。
+
+## 从源码运行 / 打包
+
+需要 macOS、Node 22 和 Xcode 命令行工具（构建文字识别用的小工具时需要 `swiftc`）。
+
+```bash
+cd app
+npm i
+npm run dev          # 开发运行
+npm test             # 单元测试
+npm run typecheck
+npm run dist         # 打包到 app/dist/（未签名，arm64）
+npm run shot         # 用 examples/demo 生成界面截图（SA_SHOT_DIR 指定输出目录）
+```
+
+spec-core 命令行（不依赖画布）：
+
+```bash
+cd spec-core
+npm i
+npx tsx src/cli.ts ../examples/demo/spec.yaml --gate design      # 就绪检查；有 error 退出码非 0
+npx tsx src/cli.ts <spec.yaml> --gate accept --out report.md      # 写报告
+npx tsx src/cli.ts <spec.yaml> --json                             # 机读结果
+npx tsx src/plan-cli.ts <spec.yaml>                               # 生成 plan/plan.md 与每页任务
+# 骨架脚本名默认 Tools/new_module_swift.sh，可用环境变量 SC_SKELETON_SCRIPT 改成你工程里的脚本
+npm test
+```
+
+## 目录结构
+
+```
+app/         Electron 画布（Vue 3 + TypeScript + Vue Flow）
+spec-core/   需求包的类型、读取、就绪检查、执行计划（TypeScript，Node 22；画布直接复用）
+skill/       一句话执行的流程模板（SKILL.template.md，复制为 SKILL.md 后按自己的工程改）
+examples/    示例需求包（demo：虚构的「便签」模块）
+docs/        需求包格式说明与界面截图
+```
+
+## 技术栈
+
+Electron + Vue 3 + TypeScript + Vue Flow（画布）；dagre（自动布局）；YAML 读写保留注释；草稿图导航标题的文字识别用 macOS Vision（随应用打包的一个 Swift 小工具）；测试用 vitest（app）和 node:test + tsx（spec-core）。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 HappyiOSYuan

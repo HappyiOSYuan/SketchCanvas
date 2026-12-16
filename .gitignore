@@ -1,0 +1,19 @@
+node_modules/
+dist/
+out/
+.DS_Store
+DesignMockups/
+app/resources/navtitle
+examples/*
+!examples/demo/
+# 涉及内部工程的内容不上传（本地保留）
+docs/ANALYSIS.md
+docs/m0/
+docs/SPEC_FORMAT.internal.md
+.sop/
+.agents/
+skill/SKILL.md
+spec-core/report.md
+
+# 内部协作约定（含公司工程边界）
+AGENTS.md

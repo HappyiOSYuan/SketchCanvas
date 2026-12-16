@@ -1,0 +1,750 @@
+import { computed, reactive } from 'vue';
+import { parse } from 'yaml';
+import { newScreen } from '../../../../spec-core/src/defaults';
+import type { SpecPatch } from '../../main/saveSpec';
+import type { MenuAction } from '../../shared/api';
+import { saveSpec } from '../../main/saveSpec';
+import type { ApiDoc, ApiRef, CanvasFile, Finding, GateChecks, Link, PackageData, ParseErrorInfo, Screen, Spec, TestsResult } from '../../shared/api';
+import { decideExternal } from './lib/externalChange';
+import { parseS04, whenFor } from './lib/findings';
+import { inTrunkSpecs, kickoffCommand } from './lib/kickoff';
+import { History } from './lib/history';
+import { applyOcrTitle } from './lib/ocrTitle';
+import type { FileMove, Positions, Snap } from './lib/history';
+import { summarizeReadiness } from './lib/readiness';
+import {
+  ID_RE, addLinkPatches, addScreenPatches, appendTo, confirmAllPatches, delPath, removeIndices, removeLinkPatches, removeScreenInfo, removeScreenPatches,
+  renameScreenPatches, replaceLinkPatches, screenDel, screenIndex, screenSet, setPath, uniqueId,
+} from './lib/specEdit';
+import type { YamlPath } from '../../main/saveSpec';
+
+type View = 'start' | 'canvas' | 'error';
+
+export interface Pt { x: number; y: number }
+/** 连线气泡：编辑已有连线，或新建（草稿在气泡里改完点「添加」才写进 spec） */
+export type Popover =
+  | { kind: 'edit'; index: number }
+  | { kind: 'new'; draft: Link; fromPort?: string };
+export type SheetSection = 'basic' | 'api' | 'out' | 'more';
+
+interface UIState {
+  sheetId: string | null;
+  sheetSection: SheetSection | null;
+  /** 要聚焦的字段（如 api-pick、ignore:0:BF39），配合 focusTick 触发 */
+  sheetFocus: string | null;
+  focusTick: number;
+  popover: Popover | null;
+  todoOpen: boolean;
+  renamingId: string | null;
+  hoverNode: string | null;
+  hoverEdge: string | null;
+  selectedEdge: string | null;
+  selectedNode: string | null;
+  confirm: { title: string; lines: string[]; okText: string; run: () => void } | null;
+  /** 居中大浮窗（更多菜单里的两个窗口）；打开时右侧浮卡和连线气泡暂隐，关闭后恢复 */
+  dialog: 'apis' | 'flows' | null;
+  /** 开工指令按钮的「已复制」状态（2 秒） */
+  kickoffCopied: boolean;
+  /** 画布平移请求：由 CanvasView 执行 */
+  reveal: { ids: string[]; tick: number; withPopover: boolean } | null;
+}
+
+interface State {
+  view: View;
+  pkg: PackageData | null;
+  error: ParseErrorInfo | null;
+  specText: string;
+  spec: Spec;
+  rev: number;
+  positions: CanvasFile['nodes'];
+  viewport: CanvasFile['viewport'] | undefined;
+  checks: GateChecks | null;
+  draftMissing: string[];
+  apiDoc: ApiDoc | null;
+  apiDocState: 'none' | 'missing' | 'ok';
+  apiDocPath: string;
+  tests: TestsResult;
+  /** 磁盘上 spec.yaml 最后一次读到 / 写出的内容（外部修改的比对基准） */
+  diskText: string;
+  /** 有未保存改动时 spec.yaml 被外部改了：等用户选重新载入还是保留 */
+  conflict: { text: string } | null;
+  kindDefault: string[];
+  dirty: boolean;
+  saving: boolean;
+  saveError: string | null;
+  openError: string | null;
+  toast: string | null;
+  seq: number;
+  undoN: number;
+  redoN: number;
+  /** 本会话内「图中识别」的导航标题（不写进 spec）：title = 写入过的识别值，suggest = 与现值不同的识别结果 */
+  ocr: Record<string, { title?: string; suggest?: string }>;
+  ui: UIState;
+}
+
+const blankUi = (): UIState => ({
+  sheetId: null, sheetSection: null, sheetFocus: null, focusTick: 0, popover: null, todoOpen: false, renamingId: null,
+  hoverNode: null, hoverEdge: null, selectedEdge: null, selectedNode: null, confirm: null, reveal: null, dialog: null, kickoffCopied: false,
+});
+
+export const store = reactive<State>({
+  view: 'start',
+  pkg: null,
+  error: null,
+  specText: '',
+  spec: { version: 1, module: { name: '', repo: '', dir: '', prefix: '' }, screens: [] },
+  rev: 0,
+  positions: {},
+  viewport: undefined,
+  checks: null,
+  draftMissing: [],
+  apiDoc: null,
+  apiDocState: 'none',
+  apiDocPath: '',
+  tests: { state: 'none', items: [] },
+  diskText: '',
+  conflict: null,
+  kindDefault: [],
+  dirty: false,
+  saving: false,
+  saveError: null,
+  openError: null,
+  toast: null,
+  seq: 0,
+  undoN: 0,
+  redoN: 0,
+  ocr: {},
+  ui: blankUi(),
+});
+
+export const params = new URLSearchParams(location.search);
+export const isShot = params.get('shot') === '1';
+
+/** 画布组件登记进来的动作（菜单 ⌘V 要用到视口位置） */
+export const canvasBus: { pasteImage?: () => Promise<void>; run?: (a: MenuAction) => void } = {};
+
+const history = new History(100);
+const syncHistoryCounts = () => { store.undoN = history.undoStack.length; store.redoN = history.redoStack.length; };
+
+export const screens = computed<Screen[]>(() => (Array.isArray(store.spec.screens) ? store.spec.screens.filter((s) => s && typeof s.id === 'string') : []));
+export const screenIds = computed(() => screens.value.map((s) => s.id));
+export const links = computed<Link[]>(() => (Array.isArray(store.spec.links) ? store.spec.links : []));
+export const readiness = computed(() => (store.checks ? summarizeReadiness(store.checks, screenIds.value) : null));
+
+function parseSpec(text: string): Spec {
+  try {
+    const js = parse(text) as unknown;
+    return (typeof js === 'object' && js !== null ? js : {}) as Spec;
+  } catch {
+    return store.spec;
+  }
+}
+
+function applyText(text: string) {
+  store.specText = text;
+  store.spec = parseSpec(text);
+  store.rev++;
+}
+
+export async function openDir(dir: string): Promise<boolean> {
+  store.openError = null;
+  const r = await window.sa.openPackage(dir);
+  if (r.ok) {
+    store.pkg = r.data;
+    store.error = null;
+    store.specText = r.data.specText;
+    store.diskText = r.data.specText;
+    store.conflict = null;
+    store.spec = r.data.spec;
+    store.rev++;
+    store.positions = { ...r.data.canvas.nodes };
+    store.viewport = r.data.canvas.viewport;
+    store.checks = r.data.checks;
+    store.draftMissing = [...r.data.draftMissing];
+    store.kindDefault = [];
+    store.dirty = false;
+    store.saveError = null;
+    store.ui = blankUi();
+    store.ocr = {};
+    history.clear();
+    syncHistoryCounts();
+    store.view = 'canvas';
+    store.seq++;
+    void loadApiDoc();
+    void loadTests();
+    return true;
+  }
+  if (r.error.line === undefined && r.error.context.length === 0) {
+    // 没有 spec.yaml：留在启动页提示，不进错误页
+    store.openError = `${r.error.dir}：${r.error.reason}`;
+    return false;
+  }
+  store.pkg = null;
+  store.error = r.error;
+  store.view = 'error';
+  return false;
+}
+
+export function goStart() {
+  store.view = 'start';
+  store.pkg = null;
+  store.error = null;
+  store.dirty = false;
+  store.saveError = null;
+}
+
+/** 接口文档（module.sources.api_doc）读进来：接口选择、分支端口、取值网格都用它。 */
+export async function loadApiDoc(): Promise<void> {
+  const pkg = store.pkg;
+  if (!pkg) return;
+  const m = store.spec.module;
+  const r = await window.sa.loadApiDoc(pkg.dir, m?.repo ?? '', m?.sources?.api_doc ?? '');
+  store.apiDoc = r.doc;
+  store.apiDocState = r.state;
+  store.apiDocPath = r.path ?? '';
+  store.rev++;
+}
+
+// ---------- 编辑：补丁 → 新文本 → 历史 → 防抖检查 ----------
+
+/** 测试清单（module.sources.tests）读进来：「接口与清单」窗口的挂载确认用它。 */
+export async function loadTests(): Promise<void> {
+  const pkg = store.pkg;
+  if (!pkg) return;
+  const m = store.spec.module;
+  const r = await window.sa.loadTests(pkg.dir, m?.repo ?? '', m?.sources?.tests ?? '', [...(m?.sources?.tests_sections ?? [])].map(String));
+  store.tests = r;
+}
+
+const snap = (): Snap => ({ text: store.specText, positions: { ...store.positions } });
+
+export interface CommitOpts { coalesce?: string; files?: FileMove[]; positions?: Positions }
+
+/** 把一组补丁写进内存里的 spec，记一步历史并标记未保存。写不进去（如结构不对）返回 false。 */
+export function commit(label: string, patches: SpecPatch[], opts: CommitOpts = {}): boolean {
+  if (!patches.length && !opts.positions && !opts.files) return false;
+  const before = snap();
+  let text = store.specText;
+  try {
+    text = saveSpec(text, patches);
+  } catch (e) {
+    flash(`这处修改写不进 spec：${(e as Error).message}`);
+    return false;
+  }
+  if (opts.positions) store.positions = { ...store.positions, ...opts.positions };
+  if (text !== store.specText) applyText(text);
+  else if (!opts.positions && !opts.files) return false;
+  history.push({ label, before, after: snap(), key: opts.coalesce, files: opts.files, t: Date.now() });
+  syncHistoryCounts();
+  store.dirty = true;
+  scheduleCheck();
+  return true;
+}
+
+let checkTimer: ReturnType<typeof setTimeout> | undefined;
+let checkSeq = 0;
+let pendingCheck: Promise<void> | null = null;
+let resolvePending: (() => void) | null = null;
+
+export function scheduleCheck(delay = 400) {
+  clearTimeout(checkTimer);
+  if (!pendingCheck) pendingCheck = new Promise((r) => { resolvePending = r; });
+  checkTimer = setTimeout(() => { void runCheck(); }, delay);
+}
+
+async function runCheck() {
+  const pkg = store.pkg;
+  const my = ++checkSeq;
+  const done = () => { if (my === checkSeq) { resolvePending?.(); pendingCheck = null; resolvePending = null; } };
+  if (!pkg) return done();
+  try {
+    const r = await window.sa.checkText(pkg.dir, store.specText);
+    if (my !== checkSeq || !r) return done();
+    store.checks = r.checks;
+    store.draftMissing = r.draftMissing;
+  } finally { done(); }
+}
+
+/** 等待进行中的防抖检查结束（截图 / 测试用）。 */
+export async function flushChecks(): Promise<void> {
+  if (!pendingCheck) return;
+  clearTimeout(checkTimer);
+  void runCheck();
+  await pendingCheck;
+}
+
+async function moveFiles(files: FileMove[] | undefined, reverse: boolean) {
+  const pkg = store.pkg;
+  if (!pkg || !files) return;
+  const list = reverse ? [...files].reverse().map((f) => ({ from: f.to, to: f.from })) : files;
+  for (const f of list) await window.sa.renameDraft(pkg.dir, f.from, f.to);
+}
+
+function restore(s: Snap) {
+  store.positions = { ...s.positions };
+  if (s.text !== store.specText) applyText(s.text);
+  else store.rev++;
+  const ui = store.ui;
+  if (ui.sheetId && !screenIds.value.includes(ui.sheetId)) ui.sheetId = null;
+  if (ui.popover?.kind === 'edit' && ui.popover.index >= links.value.length) ui.popover = null;
+  store.dirty = true;
+  scheduleCheck();
+}
+
+export async function undo(): Promise<boolean> {
+  const e = history.takeUndo();
+  syncHistoryCounts();
+  if (!e) return false;
+  await moveFiles(e.files, true);
+  restore(e.before);
+  flash(`已撤销：${e.label}`);
+  return true;
+}
+
+export async function redo(): Promise<boolean> {
+  const e = history.takeRedo();
+  syncHistoryCounts();
+  if (!e) return false;
+  await moveFiles(e.files, false);
+  restore(e.after);
+  flash(`已重做：${e.label}`);
+  return true;
+}
+
+export function markMoved(id: string, x: number, y: number, coalesce?: string) {
+  const p = store.positions[id];
+  if (p && p.x === x && p.y === y) return;
+  const before = snap();
+  store.positions[id] = { x, y };
+  history.push({ label: `移动 ${id}`, before, after: snap(), key: coalesce, t: Date.now() });
+  syncHistoryCounts();
+  store.dirty = true;
+}
+
+/** 画布位置 + 视口，去掉响应式代理后才能跨进程传。 */
+function plainCanvas(): CanvasFile {
+  return JSON.parse(JSON.stringify({ nodes: store.positions, ...(store.viewport ? { viewport: store.viewport } : {}) })) as CanvasFile;
+}
+
+export async function save(): Promise<boolean> {
+  const pkg = store.pkg;
+  if (!pkg || pkg.readOnly || store.saving) return false;
+  store.saving = true;
+  try {
+    const canvas = plainCanvas();
+    const text = store.specText;
+    const prevDisk = store.diskText;
+    store.diskText = text; // 写盘会触发文件监听：先登记，比对时才认得出是自己写的
+    const r = await window.sa.save(pkg.dir, canvas, text);
+    if (r.ok) {
+      store.checks = r.checks;
+      store.dirty = text !== store.specText;
+      store.saveError = null;
+      store.conflict = null;
+      return true;
+    }
+    store.diskText = prevDisk;
+    store.saveError = `无法写入 ${pkg.dir}${r.code ? `（${r.code}）` : ''}：${r.message}`;
+    return false;
+  } finally {
+    store.saving = false;
+  }
+}
+
+/** 保存失败后的出路：选一个空文件夹，把整个包连同内存里的修改存过去，并改到副本上继续。 */
+export async function saveCopyAs(): Promise<boolean> {
+  const pkg = store.pkg;
+  if (!pkg) return false;
+  const dest = await window.sa.chooseDirectory('选择另存副本的文件夹（建议新建一个空文件夹）');
+  if (!dest) return false;
+  const canvas = plainCanvas();
+  const r = await window.sa.saveCopy(pkg.dir, dest, canvas, store.specText);
+  if (!r.ok) { flash(`另存副本失败：${r.message}`); return false; }
+  store.dirty = false;
+  await openDir(r.dir);
+  flash(`已另存副本，现在编辑的是 ${r.dir}`);
+  return true;
+}
+
+export async function recheck() {
+  const pkg = store.pkg;
+  if (!pkg) return;
+  await flushChecks();
+  const r = await window.sa.checkText(pkg.dir, store.specText);
+  if (r) {
+    store.checks = r.checks;
+    store.draftMissing = r.draftMissing;
+    flash('已重新检查');
+  }
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+export function flash(msg: string) {
+  store.toast = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { store.toast = null; }, 2600);
+}
+
+export const windowTitle = computed(() => (store.pkg ? `${store.pkg.spec.module?.name ?? '需求包'} — Sketch Canvas` : 'Sketch Canvas'));
+
+// ---------- spec.yaml 被外部修改 ----------
+
+/** 磁盘上的 spec.yaml 变了：自己保存的忽略；没有未保存改动直接重载；有就问。 */
+export async function onSpecChanged(disk: string | null) {
+  if (store.view === 'error' && store.error && disk !== null) {
+    // 解析错误页：外面改好保存后自动重新载入
+    if (await openDir(store.error.dir)) flash('spec.yaml 已改好，重新载入了');
+    return;
+  }
+  if (store.view !== 'canvas' || !store.pkg) return;
+  const act = decideExternal({ disk, known: store.diskText, current: store.specText, dirty: store.dirty });
+  if (act === 'ignore') {
+    if (disk !== null && disk === store.specText) store.diskText = disk;
+    return;
+  }
+  if (act === 'reload') { await reloadFromDisk(); flash('spec.yaml 被外部修改，已重新载入'); return; }
+  store.conflict = { text: disk ?? '' };
+}
+
+/** 丢掉内存里的版本，按磁盘上的 spec.yaml 重新载入（画布位置、视口保留，撤销历史清空）。 */
+export async function reloadFromDisk(): Promise<void> {
+  const pkg = store.pkg;
+  if (!pkg) return;
+  const r = await window.sa.openPackage(pkg.dir);
+  store.conflict = null;
+  if (!r.ok) {
+    store.pkg = null;
+    store.error = r.error;
+    store.view = 'error';
+    return;
+  }
+  store.pkg = r.data;
+  store.specText = r.data.specText;
+  store.diskText = r.data.specText;
+  store.spec = r.data.spec;
+  store.checks = r.data.checks;
+  store.draftMissing = [...r.data.draftMissing];
+  store.dirty = false;
+  history.clear();
+  syncHistoryCounts();
+  const ui = store.ui;
+  if (ui.sheetId && !screenIds.value.includes(ui.sheetId)) ui.sheetId = null;
+  if (ui.selectedNode && !screenIds.value.includes(ui.selectedNode)) ui.selectedNode = null;
+  ui.popover = null;
+  ui.selectedEdge = null;
+  store.rev++;
+  void loadApiDoc();
+  void loadTests();
+}
+
+/** 保留内存里的改动：把磁盘版本当作已知，之后保存就会覆盖它。 */
+export function keepMine() {
+  if (store.conflict) store.diskText = store.conflict.text;
+  store.conflict = null;
+  store.dirty = true;
+}
+
+// ---------- 开工指令 ----------
+
+export const designErrorCount = computed(() => (store.checks?.design ?? []).filter((f) => f.level === 'error').length);
+
+export async function kickoffInfo(): Promise<{ text: string; inTrunk: boolean } | null> {
+  const pkg = store.pkg;
+  if (!pkg) return null;
+  const m = store.spec.module;
+  const home = await window.sa.homeDir();
+  const skillPath = await window.sa.skillPath();
+  return { text: kickoffCommand(m?.name ?? '', pkg.dir, skillPath), inTrunk: inTrunkSpecs(pkg.dir, m?.repo ?? '', home) };
+}
+
+let kickoffTimer: ReturnType<typeof setTimeout> | undefined;
+/** 先保存再复制：设计门有 error、保存失败都不复制。返回是否已复制。 */
+export async function copyKickoff(): Promise<boolean> {
+  const pkg = store.pkg;
+  if (!pkg) return false;
+  if (designErrorCount.value > 0) { flash(`设计门还差 ${designErrorCount.value} 项，清零后才能复制开工指令`); return false; }
+  if (store.dirty && !(await save())) { flash('保存失败，没有复制开工指令（保存修好后再试）'); return false; }
+  const info = await kickoffInfo();
+  if (!info || !(await window.sa.writeClipboard(info.text))) { flash('写剪贴板失败，没有复制'); return false; }
+  store.ui.kickoffCopied = true;
+  clearTimeout(kickoffTimer);
+  kickoffTimer = setTimeout(() => { store.ui.kickoffCopied = false; }, 2000);
+  flash('已复制开工指令：直接粘贴到 trunk 的 AI 会话');
+  return true;
+}
+
+// ---------- 页面 ----------
+
+export const screenById = (id: string | null) => (id ? screens.value.find((s) => s.id === id) : undefined);
+
+const draftRelOf = (id: string) => `drafts/${id}.png`;
+
+/** 图片字节存成 drafts/<id>.png 并在 at 处建页面卡；id 先给 Page1、Page2…，建完进入改名状态。 */
+export async function createPageFromImage(png: Uint8Array, at: Pt): Promise<string | null> {
+  const pkg = store.pkg;
+  if (!pkg) return null;
+  const id = uniqueId(screenIds.value, 'Page');
+  const rel = draftRelOf(id);
+  if (!(await window.sa.writeDraft(pkg.dir, rel, png))) {
+    flash('草稿图写不进 drafts/，没有新建页面');
+    return null;
+  }
+  const s = newScreen({ id, kind: 'form', draft: rel });
+  delete (s as { title?: string }).title; // 导航标题缺省 = 模块名
+  const ok = commit(`新建页面 ${id}`, addScreenPatches(store.spec, s), { positions: { [id]: { x: Math.round(at.x), y: Math.round(at.y) } } });
+  if (!ok) return null;
+  store.kindDefault = [...store.kindDefault, id];
+  store.draftMissing = store.draftMissing.filter((x) => x !== id);
+  store.ui.selectedNode = id;
+  store.ui.renamingId = id;
+  store.ui.sheetId = null;
+  store.ui.popover = null;
+  void autoTitle(id, rel);
+  return id;
+}
+
+/** 后台识别草稿图里的导航标题：title 为空就写入（单独一步「识别导航标题」，可撤销），已填且不同就记成提示。 */
+export function autoTitle(id: string, rel: string): Promise<unknown> {
+  const pkg = store.pkg;
+  if (!pkg) return Promise.resolve();
+  const dir = pkg.dir;
+  delete store.ocr[id];
+  return applyOcrTitle({
+    recognize: () => window.sa.ocrNavTitle(dir, rel),
+    exists: () => !!screenById(id) && store.pkg?.dir === dir,
+    getTitle: () => screenById(id)?.title,
+    write: (title) => {
+      if (commit('识别导航标题', screenSet(store.spec, id, ['title'], title))) store.ocr[id] = { title };
+    },
+    suggest: (title) => { store.ocr[id] = { suggest: title }; },
+  });
+}
+
+export async function replaceDraft(id: string, png: Uint8Array): Promise<boolean> {
+  const pkg = store.pkg;
+  const s = screenById(id);
+  if (!pkg || !s) return false;
+  const current = typeof s.draft === 'string' && s.draft !== 'none' && s.draft !== '' ? s.draft : '';
+  const rel = current.startsWith('drafts/') ? current : draftRelOf(id);
+  if (!(await window.sa.writeDraft(pkg.dir, rel, png))) { flash('草稿图写不进 drafts/'); return false; }
+  if (rel !== s.draft) commit(`${id} 换草稿图`, screenSet(store.spec, id, ['draft'], rel));
+  store.draftMissing = store.draftMissing.filter((x) => x !== id);
+  store.rev++;
+  store.dirty = true;
+  draftBust.value++;
+  void autoTitle(id, rel);
+  return true;
+}
+export const draftBust = reactive({ value: 0 });
+
+/** 改页面 id（同步所有引用）。返回错误说明，成功返回 null。 */
+export async function renameScreen(oldId: string, rawNext: string): Promise<string | null> {
+  const next = rawNext.trim();
+  if (next === oldId) return null;
+  if (!ID_RE.test(next)) return 'id 只能含字母、数字、下划线，且以字母开头（类名 = GF + 前缀 + id）';
+  if (screenIds.value.includes(next)) return `已经有叫 ${next} 的页面`;
+  const pkg = store.pkg;
+  const s = screenById(oldId);
+  if (!pkg || !s) return '页面不存在';
+  let draft: { from: string; to: string } | undefined;
+  const files: FileMove[] = [];
+  if (s.draft === draftRelOf(oldId)) {
+    const from = draftRelOf(oldId);
+    const to = draftRelOf(next);
+    if (!store.draftMissing.includes(oldId) && (await window.sa.renameDraft(pkg.dir, from, to))) {
+      draft = { from, to };
+      files.push({ from, to });
+    } else if (store.draftMissing.includes(oldId)) {
+      draft = { from, to }; // 文件本来就丢了：只改路径
+    }
+  }
+  const pos = store.positions[oldId];
+  const ok = commit(`${oldId} 改名为 ${next}`, renameScreenPatches(store.spec, oldId, next, draft), { files: files.length ? files : undefined });
+  if (!ok) return '没能写入 spec';
+  if (pos) {
+    const p = { ...store.positions };
+    p[next] = pos;
+    delete p[oldId];
+    store.positions = p;
+    // 位置迁移也算在刚才那一步里
+    history.undoStack[history.undoStack.length - 1].after = snap();
+  }
+  if (store.kindDefault.includes(oldId)) store.kindDefault = store.kindDefault.map((x) => (x === oldId ? next : x));
+  const ui = store.ui;
+  if (ui.sheetId === oldId) ui.sheetId = next;
+  if (ui.selectedNode === oldId) ui.selectedNode = next;
+  return null;
+}
+
+export function deleteScreen(id: string, force = false) {
+  const info = removeScreenInfo(store.spec, id);
+  const run = () => {
+    const p = { ...store.positions };
+    const before = snap();
+    delete p[id];
+    commit(`删除页面 ${id}`, removeScreenPatches(store.spec, id), { positions: undefined });
+    store.positions = p;
+    const last = history.undoStack[history.undoStack.length - 1];
+    if (last) { last.before = before; last.after = snap(); }
+    const ui = store.ui;
+    if (ui.sheetId === id) ui.sheetId = null;
+    if (ui.selectedNode === id) ui.selectedNode = null;
+    ui.popover = null;
+  };
+  if (!force && (info.links || info.entries)) {
+    const lines = [`会一起删掉 ${info.links} 条连线${info.entries ? `和 ${info.entries} 个入口` : ''}。`, '草稿图文件不会删，只从 spec 里移除；⌘Z 可以撤销。'];
+    store.ui.confirm = { title: `删除页面 ${id}？`, lines, okText: '删除', run };
+    return;
+  }
+  run();
+}
+
+export function confirmAllDefaults(id: string) {
+  const patches = confirmAllPatches(store.spec, id);
+  if (store.kindDefault.includes(id)) store.kindDefault = store.kindDefault.filter((x) => x !== id);
+  if (patches.length) commit(`${id} 确认默认值`, patches);
+}
+
+export function confirmKind(id: string) {
+  store.kindDefault = store.kindDefault.filter((x) => x !== id);
+}
+
+export function setKind(id: string, kind: string) {
+  store.kindDefault = store.kindDefault.filter((x) => x !== id);
+  commit(`${id} 类型`, screenSet(store.spec, id, ['kind'], kind));
+}
+
+// ---------- 页面字段（子路径相对该页） ----------
+
+/** 改某页的一个字段；同一字段的连续输入合并成一步历史。 */
+export function editField(id: string, sub: YamlPath, value: unknown, label = '修改') {
+  commit(`${id} ${label}`, screenSet(store.spec, id, sub, value), { coalesce: `f:${id}:${sub.join('.')}` });
+}
+/** 接受「图中识别为 X」的提示：把 title 换成识别结果（单独一步历史）。 */
+export function acceptOcrSuggest(id: string) {
+  const t = store.ocr[id]?.suggest;
+  if (!t) return;
+  if (commit('识别导航标题', screenSet(store.spec, id, ['title'], t))) store.ocr[id] = { title: t };
+}
+export function clearField(id: string, sub: YamlPath, label = '修改') {
+  commit(`${id} ${label}`, screenDel(store.spec, id, sub));
+}
+export function appendField(id: string, sub: YamlPath, item: unknown, label = '添加') {
+  const i = screenIndex(store.spec, id);
+  if (i < 0) return;
+  commit(`${id} ${label}`, appendTo(store.spec, ['screens', i, ...sub], item));
+}
+export function removeFieldAt(id: string, sub: YamlPath, indices: number[], label = '删除') {
+  const i = screenIndex(store.spec, id);
+  if (i < 0) return;
+  commit(`${id} ${label}`, removeIndices(store.spec, ['screens', i, ...sub], indices));
+}
+/** 任意路径（模块级）写入，如 module.sources.api_doc。 */
+export function editPath(label: string, path: YamlPath, value: unknown) {
+  commit(label, setPath(store.spec, path, value));
+}
+/** 逐字输入用：同一路径的连续改动合并成一步；空串 = 删掉这个键。 */
+export function editPathText(label: string, path: YamlPath, value: string, opts: { keepEmpty?: boolean } = {}) {
+  const patches = value === '' && !opts.keepEmpty ? delPath(store.spec, path) : setPath(store.spec, path, value);
+  commit(label, patches, { coalesce: `p:${path.join('.')}` });
+}
+/** 逗号 / 顿号分隔的文字写成列表；空 = 删掉这个键。 */
+export function editPathList(label: string, path: YamlPath, text: string) {
+  const list = text.split(/[,，、]/).map((x) => x.trim()).filter(Boolean);
+  commit(label, list.length ? setPath(store.spec, path, list) : delPath(store.spec, path), { coalesce: `p:${path.join('.')}` });
+}
+export function appendPath(label: string, listPath: YamlPath, item: unknown) {
+  commit(label, appendTo(store.spec, listPath, item));
+}
+export function removePathAt(label: string, listPath: YamlPath, index: number) {
+  commit(label, removeIndices(store.spec, listPath, [index]));
+}
+export function clearPath(label: string, path: YamlPath) {
+  commit(label, delPath(store.spec, path));
+}
+
+// ---------- 连线 ----------
+
+export function addLink(link: Link): number | null {
+  const idx = links.value.length;
+  return commit(`新增连线 ${link.from}`, addLinkPatches(store.spec, link)) ? idx : null;
+}
+export function updateLink(index: number, link: Link, coalesce?: string) {
+  commit('改连线', replaceLinkPatches(index, link), { coalesce: coalesce ?? `link:${index}` });
+}
+export function deleteLink(index: number) {
+  commit('删除连线', removeLinkPatches(store.spec, index));
+  const ui = store.ui;
+  ui.popover = null;
+  ui.selectedEdge = null;
+}
+
+// ---------- 界面状态 ----------
+
+export function openSheet(id: string, section: SheetSection | null = null, focus: string | null = null) {
+  const ui = store.ui;
+  ui.popover = null;
+  ui.selectedEdge = null;
+  ui.sheetId = id;
+  ui.selectedNode = id;
+  ui.sheetSection = section;
+  ui.sheetFocus = focus;
+  ui.focusTick++;
+}
+
+export function openPopover(p: Popover) {
+  const ui = store.ui;
+  ui.sheetId = null;
+  ui.popover = p;
+}
+
+export function closeOverlays(): boolean {
+  const ui = store.ui;
+  if (ui.confirm) { ui.confirm = null; return true; }
+  if (ui.dialog) { ui.dialog = null; return true; }
+  if (ui.popover) { ui.popover = null; ui.selectedEdge = null; return true; }
+  if (ui.sheetId) { ui.sheetId = null; return true; }
+  if (ui.todoOpen) { ui.todoOpen = false; return true; }
+  if (ui.selectedNode || ui.selectedEdge) { ui.selectedNode = null; ui.selectedEdge = null; return true; }
+  return false;
+}
+
+export function requestReveal(ids: string[], withPopover = false) {
+  store.ui.reveal = { ids, tick: (store.ui.reveal?.tick ?? 0) + 1, withPopover };
+}
+
+/** 设计门 error 的跳转目标：去哪个编辑器、聚焦哪一项。 */
+export function focusFinding(f: Finding) {
+  const sid = f.screen;
+  const m = f.message;
+  if (f.id === 'S04') {
+    const mm = parseS04(m);
+    if (sid && mm) {
+      const { field, value } = mm;
+      openPopover({ kind: 'new', draft: { from: sid, trigger: '', when: whenFor(field, value), action: 'push' }, fromPort: `${field}=${value}` });
+      requestReveal([sid], true);
+      return;
+    }
+    if (sid) { openSheet(sid, 'api', 'api-branches'); requestReveal([sid]); }
+    return;
+  }
+  if (!sid) return;
+  if (f.id === 'S13' && /deviation/.test(m)) {
+    const li = /links\[(\d+)\]/.exec(m);
+    if (li) {
+      openPopover({ kind: 'edit', index: Number(li[1]) });
+      const l = links.value[Number(li[1])];
+      requestReveal([l?.from ?? sid, ...(typeof l?.to === 'string' ? [l.to] : [])], true);
+      return;
+    }
+  }
+  if (f.id === 'S13') { openSheet(sid, 'api', 'ignore-reason'); requestReveal([sid]); return; }
+  if (f.id === 'S02' || f.id === 'S03') { openSheet(sid, 'api', 'api-pick'); requestReveal([sid]); return; }
+  if (/links\[/.test(m)) { openSheet(sid, 'out'); requestReveal([sid]); return; }
+  openSheet(sid, 'basic', 'basic-first');
+  requestReveal([sid]);
+}
+
+export const apiOfScreen = (s: Screen | undefined): ApiRef[] => (s && Array.isArray(s.apis) ? (s.apis as ApiRef[]) : []);
+
+export { screenIndex };

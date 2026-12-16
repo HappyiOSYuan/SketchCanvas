@@ -1,0 +1,74 @@
+# 便签 —— 虚构示例需求包（演示用，不对应任何真实工程）
+version: 1
+
+module:
+  name: 便签
+  repo: ~/path/to/your/ios-repo
+  dir: Modules/便签
+  prefix: Memo
+  sources:
+    api_doc: api.md
+
+run:
+  stop_at: [direction_gate, final]
+
+screens:
+  - id: NoteList
+    title: 便签
+    kind: swiftui
+    draft: drafts/NoteList.png
+    design: direct
+    prompts:
+      do: [最近更新的排在最上面]
+      dont: [不加草稿没有的说明文字]
+    apis:
+      - ref: "1"
+        endpoint: list.do
+        when: 首次进入；每次从下级页返回
+        params: { pageNo: 当前页码 }
+        uses: { "list[].id": 传给 NoteDetail, "list[].title": 行标题, "list[].updateTime": 行副标题 }
+    states: { loading: skeleton, empty: "空态插图 + 「还没有便签」", error: 顶部失败条显示接口 message }
+    on:
+      back: "n/a: 模块根"
+      return_from_child: "refresh: 静默刷新列表"
+
+  - id: NoteDetail
+    title: 便签详情
+    kind: form
+    draft: drafts/NoteDetail.png
+    design: direct
+    apis:
+      - ref: "2"
+        endpoint: detail.do
+        when: 进入页面；从编辑页返回
+        params: { id: 列表行的便签 id }
+        uses: { title: 标题行, content: 内容行, updateTime: 更新时间行 }
+        unused: [id]
+    states: { loading: skeleton, empty: "n/a: 详情页没有空态", error: 顶部失败条显示接口 message }
+    on:
+      back: keep
+      return_from_child: "refresh: 重新拉详情"
+
+  - id: NoteEdit
+    title: 编辑便签
+    kind: form
+    draft: drafts/NoteEdit.png
+    design: direct
+    apis:
+      - ref: "3"
+        endpoint: save.do
+        when: 导航栏「保存」
+        params: { id: 详情页的便签 id, title: 标题输入框, content: 内容输入框 }
+        uses: { id: 保存成功后不使用，直接返回列表 }
+    inputs:
+      - { field: 标题 }
+      - { field: 内容 }
+    states: { loading: hud, empty: "n/a: 编辑页没有空态", error: 顶部失败条显示接口 message }
+    on:
+      back: "clear: 放弃未保存的修改"
+      confirm: "writeback: 保存成功后回到列表"
+
+links:
+  - { from: NoteList, trigger: 点击行, action: push, to: NoteDetail, pass: { id: 行的便签 id } }
+  - { from: NoteDetail, trigger: 导航栏「编辑」, action: push, to: NoteEdit, pass: { id: 便签 id, title: 当前标题, content: 当前内容 } }
+  - { from: NoteEdit, trigger: 导航栏「保存」, action: popTo, to: NoteList }
