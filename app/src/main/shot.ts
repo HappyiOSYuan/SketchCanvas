@@ -100,6 +100,11 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
     { file: 'app-shot-12-close-cards.png', w: 1440, h: 900, open: w12 },
   ];
 
+  // SA_SPLASH_FRAMES=1：只导出开场动画逐帧（每 40ms 一帧），用来合成 README 里的动图
+  if (process.env['SA_SPLASH_FRAMES']) {
+    shots.length = 0;
+    for (let at = 0; at <= 1850; at += 40) shots.push({ file: `splash-frame-${String(at).padStart(4, '0')}.png`, w: 960, h: 600, query: { splashAt: String(at) } });
+  }
   const only = process.env['SA_SHOT_ONLY'];
   const list = only ? shots.filter((x) => x.file.includes(only)) : shots;
   for (const s of list) {
