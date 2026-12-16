@@ -1,0 +1,40 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { MenuAction, SaApi } from '../shared/api';
+
+const api: SaApi = {
+  recentList: () => ipcRenderer.invoke('recent:list'),
+  chooseDirectory: (title, defaultPath) => ipcRenderer.invoke('dialog:chooseDirectory', title, defaultPath),
+  chooseFile: (title, extensions) => ipcRenderer.invoke('dialog:chooseFile', title, extensions),
+  openPackage: (dir) => ipcRenderer.invoke('pkg:open', dir),
+  createPackage: (args) => ipcRenderer.invoke('pkg:create', args),
+  listTrunkDirs: (repo, rel) => ipcRenderer.invoke('trunk:listDirs', repo, rel),
+  save: (dir, canvas, specText) => ipcRenderer.invoke('pkg:save', dir, canvas, specText),
+  checkText: (dir, text) => ipcRenderer.invoke('pkg:checkText', dir, text),
+  loadApiDoc: (dir, repo, apiDoc) => ipcRenderer.invoke('apidoc:load', dir, repo, apiDoc),
+  loadTests: (dir, repo, tests, sections) => ipcRenderer.invoke('tests:load', dir, repo, tests, sections),
+  saveCopy: (dir, dest, canvas, specText) => ipcRenderer.invoke('pkg:saveCopy', dir, dest, canvas, specText),
+  writeClipboard: (text) => ipcRenderer.invoke('clipboard:writeText', text),
+  onSpecChanged: (cb) => {
+    const h = (_e: unknown, t: string | null) => cb(t);
+    ipcRenderer.on('spec-changed', h);
+    return () => ipcRenderer.removeListener('spec-changed', h);
+  },
+  writeDraft: (dir, rel, data) => ipcRenderer.invoke('draft:write', dir, rel, data),
+  renameDraft: (dir, from, to) => ipcRenderer.invoke('draft:rename', dir, from, to),
+  readClipboardImage: () => ipcRenderer.invoke('clipboard:readImage'),
+  ocrNavTitle: (dir, rel) => ipcRenderer.invoke('draft:ocrNavTitle', dir, rel),
+  recheck: (dir) => ipcRenderer.invoke('pkg:recheck', dir),
+  revealInFinder: (p) => ipcRenderer.invoke('shell:reveal', p),
+  openInEditor: (p) => ipcRenderer.invoke('shell:openInEditor', p),
+  setDirty: (dirty, title) => ipcRenderer.invoke('win:setDirty', dirty, title),
+  closeNow: () => ipcRenderer.invoke('win:closeNow'),
+  onMenu: (cb) => {
+    const h = (_e: unknown, a: MenuAction) => cb(a);
+    ipcRenderer.on('menu', h);
+    return () => ipcRenderer.removeListener('menu', h);
+  },
+  homeDir: () => ipcRenderer.invoke('app:homeDir'),
+  skillPath: () => ipcRenderer.invoke('app:skillPath'),
+};
+
+contextBridge.exposeInMainWorld('sa', api);

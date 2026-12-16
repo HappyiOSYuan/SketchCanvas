@@ -1,0 +1,41 @@
+{
+  "name": "sketch-canvas-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sketch Canvas 需求包画布",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "build:native": "node scripts/build-native.mjs",
+    "dev": "npm run build:native && electron-vite dev -w",
+    "build": "npm run build:native && electron-vite build",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web && npm run typecheck:core",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
+    "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json",
+    "typecheck:core": "npm --prefix ../spec-core run typecheck",
+    "test": "vitest run",
+    "shot": "npm run build:native && electron-vite build && electron . --shot",
+    "dist": "npm run build:native && electron-vite build && electron-builder --mac dir",
+    "install:app": "rm -rf \"/Applications/Sketch Canvas.app\" && ditto \"$(/bin/ls -d dist/mac*/\"Sketch Canvas.app\" | head -1)\" \"/Applications/Sketch Canvas.app\""
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^1.1.4",
+    "@vue-flow/background": "^1.3.2",
+    "@vue-flow/core": "^1.41.0",
+    "vue": "^3.5.0",
+    "yaml": "^2.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@vitejs/plugin-vue": "^5.2.0",
+    "electron": "^33.0.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^2.3.0",
+    "typescript": "^5.6.0",
+    "vite": "^5.4.0",
+    "vitest": "^2.1.0",
+    "vue-tsc": "^2.1.0"
+  },
+  "productName": "Sketch Canvas",
+  "license": "MIT",
+  "author": "HappyiOSYuan"
+}

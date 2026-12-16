@@ -1,0 +1,167 @@
+# 需求包格式 v1（spec.yaml）
+
+适用：给 iOS 工程新建模块用的需求包。示例均为虚构的「便签」模块（见 `examples/demo/`）。
+
+## 原则
+1. **只录 AI 推不出来的业务决定**。能推导的不录：类名（`GF` + 前缀 + 页面 id，前缀按你工程的习惯）、VIPER 骨架、请求方式（文档写了）、组件尺寸、工程自己的开发规则。
+2. 一个模块一个包，放 `<repo>/ModuleDocs/Specs/<模块>/`：
+   ```
+   spec.yaml          # 唯一真相源（画布读写它）
+   drafts/<页面id>.png
+   report.md          # 就绪检查输出（自动生成，别手改）
+   ```
+3. 引用不抄写：接口引用文档条目号，测试引用 T 编号，规则引用工程的开发规范。
+4. 写不出来的就写进 `open`（未决问题），不要编；检查会算出它卡住哪些页面。
+
+## 结构
+
+```yaml
+version: 1
+
+module:
+  name: 便签                         # 中文模块名
+  repo: ~/path/to/your/ios-repo
+  dir: Modules/便签                  # 新页面默认生成到这里（页面可用 screen.dir 另选）
+  prefix: Memo                       # 类名 = GF + prefix + 页面 id
+  legacy: ~/path/to/old/impl         # 可选：旧实现参考
+  services: [noteSave]               # 需注册的服务，可选
+  sources:
+    api_doc: api.md                  # 接口文档（相对包目录 / repo，或绝对路径）
+    tests: ModuleDocs/TestChecklists/便签测试清单.md
+    tests_sections: [便签 / 列表, 便签 / 编辑]   # 只核对标题含这些文字的小节；省略 = 全部（清单常覆盖多个模块）
+  entries:                           # 从现有代码进入本模块
+    - from: HomeRouter               # 现有类名
+      trigger: 首页 › 便签 菜单
+      to: NoteList
+      action: push
+  tests_skip:                        # 本模块明确不做的测试条目
+    - { id: T08, reason: 分享功能本期不做 }
+
+run:
+  stop_at: [direction_gate, final]   # 一句话执行时只在这两处停
+
+screens:
+  - id: NoteList                     # → GFMemoNoteList
+    title: 便签                      # 导航标题
+    kind: swiftui                    # swiftui | form（暂时只有这两种）
+    draft: drafts/NoteList.png       # 没有图写 draft: none 并在 note 说明
+    dir: Modules/便签/List           # 可选：本页代码目录（相对 repo），缺省 = module.dir；画布里从工程文件夹树选，不手打
+    design: direct                   # direct（照草稿做）| directions（先出方向，走方向门）
+    prompts:
+      do:   [最近更新的排在最上面]
+      dont: [不加草稿没有的说明文字]
+    apis:
+      - ref: 1                       # 接口文档条目号
+        endpoint: /note/list.do      # 用于核对；方式由文档决定
+        when: 首次进入；每次从下级页返回
+        params: { pageNo: 当前页码 }
+        uses:                        # 返回字段 → 界面（只写要用的）
+          list[].title: 行标题
+          status: status=0 时整行置灰
+        branches: [status]           # 可选：用户确认「这个字段决定跳转」才写；文档列了取值就用文档的
+        # 文档没列取值时写成：branches: [{ field: status, values: ["0", "1"] }]
+        # 没有 branches = 本页跳转不看接口返回值（多数页面如此），不做分支覆盖检查
+        ignore:
+          - { value: "2", reason: 已归档的便签不进详情，只在回收站里看 }
+        unused: [pageSize]           # 确认不用的返回字段
+    # 没有接口的页面写 apis: none
+    inputs:
+      - field: 标题
+        rules: [single_select]
+    messages:
+      - when: status=2 且保存失败
+        component: top_failed        # top_warning | top_failed | top_success | inline_red | alert | toast | empty_state
+        text: "便签已被删除，无法保存。\n请返回列表刷新。"
+    states:
+      loading: skeleton              # skeleton | hud | none
+      empty: 空态插图 + 「还没有便签」
+      error: 顶部失败条显示接口 message
+    tests: [T05, T06, T07]
+    tests_skip:
+      - { id: T26, reason: 列表页不做右上「搜索」 }
+    on:                              # 状态表：这一页遇到这些动作时数据怎么处理
+      back:    "revoke: 调 /note/discard.do(id) 后返回"
+      swipe:   same_as_back
+      close:   n/a
+      confirm: n/a
+      return_from_child: keep        # 子页返回本页时：keep | refresh | writeback
+    open:
+      - { q: 列表的 pageSize 默认取多少, blocks: [NoteList] }
+    note: 自由备注
+
+links:
+  - from: NoteList
+    trigger: 点击行                  # 按钮名 / 行点击 / 失焦 / 导航栏确定 / 自动
+    when: status=0                   # 省略 = 无条件
+    action: push                     # push | present | pop | popTo | dismiss | stay | replace_root
+    present_style: full_screen       # 仅 present：full_screen | page_sheet | form_sheet | over_full_screen
+    to: NoteDetail                   # stay 时省略
+    pass: { id: 行的便签 id }
+    returns: { via: onEdited, data: 最新标题 }   # 回传给起点页
+    message: { component: inline_red, text: 显示 status 对应的红字 }   # stay 时常用
+    deviation: 可选：偏离接口文档 / 清单的说明（必须带原因和出处）
+
+flows:
+  - id: edit
+    name: 编辑草稿
+    screens: [NoteDetail, NoteEdit]
+    state:
+      - key: countdown
+        start: NoteEdit 第一次保存失败；之后再保存不重置
+        show_on: flow 内除 NoteDetail 外所有页面的导航子标题
+        rule: 剩余 ≤ 60 秒才显示「还剩 X 秒」，最后 10 秒变红
+    interrupts:
+      - id: timeout
+        when: 倒计时归零
+        message: { component: top_failed, text: "编辑已超时，未保存的内容已清空。" }
+        then: { action: popTo, to: NoteDetail, after: 提示消失后, clear: [标题, 内容], keep: [便签 id] }
+    exit:
+      - { trigger: NoteEdit 返回或 X, api: /note/discard.do }
+
+decisions:                           # 偏离文档 / 清单、口径变更的决定日志（完成后写进工程的项目记忆）
+  - { about: countdown, text: 只在第一次保存失败时起算，不按每次保存重置, source: 产品确认 }
+```
+
+### 枚举
+- `screen.kind`：swiftui（SwiftUI 宿主页）、form（GFForm）。暂时只有这两种
+- `link.action`：push、present、pop、popTo、dismiss、stay、replace_root
+- `message.component`：top_warning（showMessageWarning）、top_failed（JLYTopBanner failed）、top_success、inline_red、alert、toast、empty_state
+- `on.*`：keep、clear、writeback、revoke、refresh、same_as_back、n/a；写成 `值: 说明` 也可以（冒号前是枚举）
+- `inputs.rules`：integer、decimal、right_align、judge_on_blur、skip_same_value、single_select、multi_select，或自由文本
+
+## 就绪检查（spec-core check）
+
+| 编号 | 级别 | 检查 |
+|---|---|---|
+| S01 | error | 结构与必填项；id 唯一；`link.to`、`flows.screens`、`popTo` 目标、`entries.to` 都指向存在的页面；页面 id 不能还是 `PageN`（会成为类名）；module.dir 在 repo 里已有 `.swift` 代码时报 warn（新页面会建进已有模块） |
+| S02 | error | 每个页面有 `apis` 或明确写 `apis: none` |
+| S03 | error | 每个 `ref` / `endpoint` 能在接口文档里找到，两者对得上；请求方式从文档读出（JSON / 表单），写进报告 |
+| S04 | error | **跳转分支覆盖（只对 `branches` 里用户确认的字段）**：它的每个取值（文档列出的，含 null；或 `values` 手填的）在这一页都要有 `when: 字段=值` 的连线，或写进 `ignore` 并给原因。声明了字段但文档没列取值、也没写 `values` → error。程序自动识别出的「疑似跳转字段」（说明里含页面 / 跳转且列了 ≥2 个码）只出 info 提示，不报 error（按返回值跳转只是少数模块的情况） |
+| S05 | error | 状态表：每页 `on.back` 必填；有 `confirm` 触发的连线时 `on.confirm` 必填；有子页（本页 push 出去的连线）时 `return_from_child` 必填 |
+| S06 | error | 有接口的页面必须写 `states.loading` 和 `states.error`；其中 swiftui 页还要写 `states.empty`（form 页的空态可写「n/a: 说明」） |
+| S07 | error | 每条 message 的 `component` 在枚举内、`text` 非空（可写「按清单 T26 原文」） |
+| S08 | error | 测试清单里每条 iOS 条目都挂到某个页面的 `tests`，或在页面 / 模块的 `tests_skip` 里给出原因 |
+| S09 | error | flows：每个 state 有 `start` 和 `show_on`；每个 interrupt 有 `then.action`；`exit.api` 能在文档里找到 |
+| S10 | warn | `popTo` 目标不在起点页的上游；`returns` 缺 `via` |
+| S11 | warn | `entries.from` 的类在 repo 里找不到 |
+| S12 | warn | 未决问题，列出它卡住的页面；`blocks: all` 升为 error |
+| S13 | error | `deviation` 或 `ignore` 没写原因 |
+| S14 | error | 带 `judge_on_blur` 之类会调接口的输入规则，所在页面必须有对应接口 |
+| S15 | warn | 页面用到的接口，其返回字段里**没在本页 `uses` / `branches` / flows 里出现、也没列进 `unused`** 的，逐个列出（例：「/note/detail.do 返回 id、updateTime 未说明用途」）。`apis[].unused: [字段]` 表示确认不用 |
+| S16 | error | 接口文档入参表里「必填 = 是」的参数，必须出现在该接口的 `params` 里（写清值从哪来） |
+
+### 三道门
+`--gate design|code|accept`，默认 accept（全部）。门之外的规则不报 error，降为 info「留到 <门>」。
+
+| 门 | 用途 | 计 error 的规则 |
+|---|---|---|
+| design | 建模块文件 + 开始设计 | S01、S02、S03、S04、S13（S12 `blocks: all` 照旧升为 error） |
+| code | 开始写代码 | design 的全部 + S05、S06、S07、S09、S14、S16 |
+| accept | 最终验收前 | code 的全部 + S08 |
+
+warn 级规则（S10、S11、S12、S15）各门都照常报 warn。`title` 缺省 = 模块名（不再报 S01）。
+
+### 接口文档解析（通用）
+各模块文档写法不统一（`### 13.` + `- 接口：`、`- /x.do`、`# 1、标题` + `- /x.do`、`接口链接：/x.do`……）。解析只依赖：文中出现的 `/a/b.do` 路径 = 一个接口；就近标题 = 名称（标题里的编号 = ref）；就近的请求方式、入参表（含「必选 / 必填」列）、返回字段表尽力读。读不到的项记为「文档未给出」：S03 不报 error（只核对接口存在），S15 / S16 对该接口不检查，报告里列一条 info。
+
+输出：`report.md`（中文，按页面分组：错误 → 警告 → 文档推导出的事实，如每个接口的请求方式），以及 `--json` 机读结果；有 error 时退出码非 0。
