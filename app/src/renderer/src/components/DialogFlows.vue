@@ -45,7 +45,7 @@ const flowIdOk = computed(() => !!newFlow.value && /^[A-Za-z][A-Za-z0-9_]*$/.tes
     <section class="bigwin" role="dialog" aria-label="流程与决策">
       <header class="bw-head">
         <span class="bw-title"><Icon name="workflow" />流程与决策</span>
-        <span class="tag">非必填 · 写代码前 / 验收前用</span>
+        <span class="tag">可选 · AI 会在写代码前问你、验收前自己补</span>
         <span class="tag">{{ flows.length }} 个共享流程</span>
         <span class="tag">{{ decisions.length }} 条决策记录</span>
         <span class="sp" />

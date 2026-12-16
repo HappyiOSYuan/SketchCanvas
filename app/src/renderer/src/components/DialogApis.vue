@@ -79,7 +79,7 @@ const stateLabel: Record<MountState, string> = { mounted: '已挂', skipped: '�
     <section class="bigwin" role="dialog" aria-label="接口与清单">
       <header class="bw-head">
         <span class="bw-title"><Icon name="file-text" />接口与清单</span>
-        <span class="tag">非必填 · 写代码前 / 验收前用</span>
+        <span class="tag">可选 · AI 会在写代码前问你、验收前自己补</span>
         <span class="src-tag">接口与测试条目均由源文件自动识别</span>
         <span class="sp" />
         <button class="btn" @click="reparse"><Icon name="refresh-cw" />重新解析源文件</button>
