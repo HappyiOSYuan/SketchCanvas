@@ -10,7 +10,7 @@
 
 开场动画：
 
-![开场动画 1](docs/images/splash-1.png) ![开场动画 2](docs/images/splash-2.png) ![开场动画 3](docs/images/splash-3.png)
+![开场动画：从线稿到页面](docs/images/splash.gif)
 
 ## 下载安装
 
