@@ -42,7 +42,7 @@ interface UIState {
   hoverEdge: string | null;
   selectedEdge: string | null;
   selectedNode: string | null;
-  confirm: { title: string; lines: string[]; okText: string; run: () => void } | null;
+  confirm: { title: string; lines: string[]; okText: string; danger?: boolean; run: () => void } | null;
   /** 居中大浮窗（更多菜单里的两个窗口）；打开时右侧浮卡和连线气泡暂隐，关闭后恢复 */
   dialog: 'apis' | 'flows' | null;
   /** 开工指令按钮的「已复制」状态（2 秒） */
@@ -423,6 +423,7 @@ export async function onSpecChanged(disk: string | null) {
 export async function reloadFromDisk(): Promise<void> {
   const pkg = store.pkg;
   if (!pkg) return;
+  await window.sa.discardUnsaved(pkg.dir);
   const r = await window.sa.openPackage(pkg.dir);
   store.conflict = null;
   if (!r.ok) {
@@ -722,7 +723,7 @@ export function deleteScreen(id: string, force = false) {
   };
   if (!force && (info.links || info.entries)) {
     const lines = [`会一起删掉 ${info.links} 条连线${info.entries ? `和 ${info.entries} 个入口` : ''}。`, '草稿图文件不会删，只从 spec 里移除；⌘Z 可以撤销。'];
-    store.ui.confirm = { title: `删除页面 ${id}？`, lines, okText: '删除', run };
+    store.ui.confirm = { title: `删除页面 ${id}？`, lines, okText: '删除', danger: true, run };
     return;
   }
   run();

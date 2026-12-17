@@ -14,11 +14,20 @@ export interface PdfRow {
 export function rowDir(r: PdfRow): string {
   return r.dir ?? `Modules/${r.name.trim() || '模块名'}`;
 }
+export interface CreatedPackage {
+  name: string;
+  /** 需求包目录 */
+  dir: string;
+  /** 来自第几页（0 起） */
+  page: number;
+}
 export interface PdfImportResult {
   /** 导入当前需求包的页（下标） */
   current: number[];
-  /** 新建成功的需求包 */
-  created: { name: string; dir: string }[];
+  /** 新建成功的需求包（按页顺序） */
+  created: CreatedPackage[];
+  /** 完成态里点的按钮：open-first = 打开第 1 个并拆图；back = 回到开始页；null = 只是关掉 */
+  action: 'open-first' | 'back' | null;
 }
 interface PdfImportState {
   pages: Uint8Array[];
@@ -42,6 +51,33 @@ export function openPdfImport(opts: Omit<PdfImportState, 'resolve'>): Promise<Pd
 /** 默认怎么处理每页：画布里且当前包还没页面 → 第 1 页导入当前包，其余新建；其他情况全部新建。 */
 export function defaultRows(n: number, currentName: string | null, currentEmpty: boolean): PdfRow[] {
   return Array.from({ length: n }, (_, i) => ({ target: currentName && currentEmpty && i === 0 ? 'current' : 'new', name: '', prefix: '', dir: null }));
+}
+
+/** 「还没填」不算错（默认态不报红）：只有模块名 / 前缀留空这两种 */
+export const isTodoErr = (e: string) => e === '填模块名' || e === '填类名前缀';
+const isRealErr = (e: string) => !!e && !isTodoErr(e);
+
+/** 底栏汇总：新建几个、跳过几页、导入当前几页、几处要改（真错误）、几页还没填 */
+export function summarize(rows: PdfRow[], errs: string[]): { created: number; skipped: number; current: number; errors: number; todo: number } {
+  return {
+    created: rows.filter((r) => r.target === 'new').length,
+    skipped: rows.filter((r) => r.target === 'skip').length,
+    current: rows.filter((r) => r.target === 'current').length,
+    errors: errs.filter(isRealErr).length,
+    todo: errs.filter(isTodoErr).length,
+  };
+}
+
+export type PdfFilter = 'all' | 'new' | 'skip' | 'err';
+/** 工具条筛选：返回符合的页下标（「有错」只含真错误） */
+export function filterRows(rows: PdfRow[], errs: string[], f: PdfFilter): number[] {
+  return rows.flatMap((r, i) => (f === 'all' || (f === 'new' && r.target === 'new') || (f === 'skip' && r.target === 'skip') || (f === 'err' && isRealErr(errs[i])) ? [i] : []));
+}
+
+/** 每页一个状态：ok 填完 / skip 跳过 / cur 导入当前 / todo 未填 / err 有错（胶片条和卡片标题用） */
+export type RowState = 'ok' | 'skip' | 'cur' | 'todo' | 'err';
+export function rowStates(rows: PdfRow[], errs: string[]): RowState[] {
+  return rows.map((r, i) => (r.target === 'skip' ? 'skip' : r.target === 'current' ? 'cur' : isRealErr(errs[i]) ? 'err' : errs[i] ? 'todo' : 'ok'));
 }
 
 export const PREFIX_RE = /^[A-Za-z][A-Za-z0-9]*$/;

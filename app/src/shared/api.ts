@@ -46,8 +46,17 @@ export interface RecentEntry {
   designErrors: number;
   designWarns: number;
   openedAt: number;
+  /** 多页 PDF 一次导入建出的包共用一个批次号 */
+  batch?: string;
+  /** 在那份 PDF 里是第几页（分组按它排序） */
+  batchPage?: number;
   /** 读取时附加：spec.yaml 是否还在 */
   exists?: boolean;
+  /** 读取时附加（只对有 batch 的）：待导入目录里还有拼图没拆 */
+  pendingSplit?: boolean;
+  /** 读取时附加（只对有 batch 的）：spec.yaml 里的类名前缀和新页面代码目录 */
+  prefix?: string;
+  codeDir?: string;
 }
 
 export interface ApiDocResult {
@@ -83,14 +92,26 @@ export type MenuAction =
 
 export interface SaApi {
   recentList(): Promise<RecentEntry[]>;
+  /** 只从最近列表去掉，文件夹不动 */
+  recentRemove(dir: string): Promise<void>;
+  /** 把需求包文件夹移到废纸篓并从列表移除（主进程检查：在列表里、有 spec.yaml、不是家目录） */
+  recentTrash(dir: string): Promise<{ ok: true } | { ok: false; message: string }>;
   chooseDirectory(title: string, defaultPath?: string): Promise<string | null>;
   chooseFile(title: string, extensions: string[]): Promise<string | null>;
   openPackage(dir: string): Promise<OpenResult>;
   createPackage(args: CreateArgs): Promise<CreateResult>;
+  /** 检查 trunk 根目录：empty / missing / inside（选成了子目录，root = 真正的根目录）/ ok */
+  checkRepo(repo: string): Promise<{ state: 'empty' | 'missing' | 'inside' | 'ok'; root?: string }>;
   /** 新建需求包，页面图（PNG）放进待导入目录 drafts/inbox/，并加进最近列表 */
-  createPackageWithPages(args: CreateArgs, pngs: Uint8Array[]): Promise<CreateResult>;
-  /** 取出需求包待导入目录里的页面图（取完即删）；没有返回 [] */
-  takeInbox(dir: string): Promise<Uint8Array[]>;
+  createPackageWithPages(args: CreateArgs, pngs: Uint8Array[], batch: string, batchPage: number): Promise<CreateResult>;
+  /** 读出需求包待导入目录里的页面图（不删）；没有返回 [] */
+  peekInbox(dir: string): Promise<{ file: string; png: Uint8Array }[]>;
+  /** 待导入的某一张拆完了：只登记，保存成功后才真删（不保存则留着下次再拆） */
+  clearInboxItem(dir: string, file: string): Promise<void>;
+  /** 丢弃未保存的改动：删自上次保存以来新写进 drafts 的图 */
+  discardUnsaved(dir: string): Promise<void>;
+  /** 建包时存的拼图缩略图；没有返回 null */
+  recentThumb(dir: string): Promise<Uint8Array | null>;
   listTrunkDirs(repo: string, rel: string): Promise<string[]>;
   /** specText 非空时同时写回 spec.yaml（画布里改过的内容） */
   save(dir: string, canvas: CanvasFile, specText: string | null): Promise<SaveResult>;

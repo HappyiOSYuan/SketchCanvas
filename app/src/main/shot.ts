@@ -80,6 +80,9 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
   const shots: Shot[] = [
     ...[500, 850, 1450].map((at, i) => ({ file: `app-shot-00-splash-${'abc'[i]}.png`, w: 1440, h: 900, query: { splashAt: String(at) } }) satisfies Shot),
     { file: 'app-shot-01.png', w: 1440, h: 900 },
+    { file: 'app-shot-01s.png', w: 1280, h: 720 },
+    { file: 'app-shot-01m-recent-menu.png', w: 1440, h: 900, steps: [`document.querySelector('.more-btn')?.click()`] },
+    { file: 'app-shot-01t-trash-confirm.png', w: 1440, h: 900, steps: [`document.querySelector('.more-btn')?.click()`, `document.querySelector('[role=menuitem].danger')?.click()`] },
     { file: 'app-shot-04.png', w: 1440, h: 900, open: example },
     { file: 'app-shot-04s.png', w: 1280, h: 800, open: example },
     ...(c03.ok ? [{
@@ -106,6 +109,16 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
     { file: 'app-shot-13b-split-done.png', w: 1440, h: 900, open: w13b, steps: [openSplit, 'await window.__sa.confirmSplit()', 'await window.__sa.fit()'] },
     { file: 'app-shot-13c-attachments.png', w: 1440, h: 900, open: w13c, steps: [openSplit, 'await window.__sa.confirmSplit()', 'return `浮卡：${window.__sa.openFirstAttached()}`'] },
   ];
+
+  // SA_PDF=<多页 PDF 路径>：再截开始页的多页 PDF 导入弹窗（网格 / 逐页大图）
+  const pdf = process.env['SA_PDF'];
+  if (pdf) {
+    const open = `await window.__saStart.openPdf(${JSON.stringify(pdf)}); await new Promise((r) => setTimeout(r, 3000))`;
+    shots.push(
+      { file: 'app-shot-14a-pdf-grid.png', w: 1280, h: 720, steps: [open] },
+      { file: 'app-shot-14b-pdf-page.png', w: 1280, h: 720, steps: [open, `document.querySelector('.pdf-import img, .pi-modal img')?.closest('button')?.click()`] },
+    );
+  }
 
   // SA_SPLASH_FRAMES=1：只导出开场动画逐帧（每 40ms 一帧），用来合成 README 里的动图
   if (process.env['SA_SPLASH_FRAMES']) {

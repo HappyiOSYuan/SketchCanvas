@@ -42,6 +42,8 @@ const SAME_COLOR = 40;
 const FILL_REACH = 24;
 /** 箭头头部：贴着连线、不超过这个面积、且不像实心矩形（填充率 ≤ 0.75）的整块彩色 */
 const HEAD_MAX = 1600;
+/** 贴着连线的小实心块（箭头尖两翼交汇处）不超过这个面积就不按「实心矩形」排除 */
+const TIP_MAX = 60;
 /** 箭头头部的平均色和连线颜色允许的色差 */
 const HEAD_DIFF = 50;
 
@@ -482,8 +484,8 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
     return Math.abs(dx * d[0] + dy * d[1]) / Math.hypot(dx, dy) >= Math.cos((20 * Math.PI) / 180);
   };
   const refOf = new Int32Array(N);
-  // 大图（PDF 高清渲染）里虚线空隙按比例更宽
-  const gapR = Math.max(DASH_GAP, Math.round(Math.max(W, H) / 400));
+  // 大图（PDF 高清渲染）里虚线空隙按比例更宽（4800px 宽的图里点划线空隙实测 14–15px）
+  const gapR = Math.max(DASH_GAP, Math.round(Math.max(W, H) / 250));
   const stack: number[] = [];
   for (let p = 0; p < N; p++) {
     if (inLeaf[p] || !thin(p)) continue;
@@ -587,7 +589,8 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
     // 头和杆同色：整块的平均色要贴近连线颜色；顶栏被线切开的一角颜色不同，不算
     const avg = [0, 1, 2].map((k) => comp.reduce((t, q) => t + data[q * 4 + k], 0) / comp.length);
     if (Math.abs(avg[0] - data[headRef * 4]) + Math.abs(avg[1] - data[headRef * 4 + 1]) + Math.abs(avg[2] - data[headRef * 4 + 2]) > HEAD_DIFF) continue;
-    if (comp.length / ((x1 - x0 + 1) * (y1 - y0 + 1)) > 0.75) continue;
+    // 实心矩形不算头；但箭头尖、两翼交汇处会有几像素的小实心块，贴着线时一并擦
+    if (comp.length > TIP_MAX && comp.length / ((x1 - x0 + 1) * (y1 - y0 + 1)) > 0.75) continue;
     for (const q of comp) out[q] = 1;
   }
   // 外扩 EDGE px：箭头尖、头和杆接缝处、抗锯齿淡边

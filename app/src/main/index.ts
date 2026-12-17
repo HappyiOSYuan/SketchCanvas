@@ -9,7 +9,7 @@ import { DRAFT_SCHEME } from '../shared/api';
 import type { CanvasFile, CreateArgs, MenuAction, SaveResult } from '../shared/api';
 import { writeCanvas } from './canvas';
 import { saveCopy } from './copy';
-import { createPackage, createPackageWithInbox, takeInbox } from './create';
+import { checkRepo, createPackage, createPackageWithInbox, peekInbox, readThumb } from './create';
 import { repoRoot, skillPathOf } from './skillHome';
 import { resolveDraftPath } from './draft';
 import { parseDocument } from 'yaml';
@@ -18,7 +18,8 @@ import { navtitleBinary, ocrLines, ocrNavTitle } from './ocr';
 import { filePathsFromPlist, isPdf, pdfpagesBinary, renderPdf } from './pdf';
 import { checkText, loadApiDoc, loadTests, openPackage, recheck } from './project';
 import { atomicWrite } from './atomic';
-import { addRecent, listRecent } from './recent';
+import { addRecent, checkTrashable, listRecent, readRecent, removeRecent } from './recent';
+import { forgetPending } from './pending';
 import { runShots } from './shot';
 import { listTrunkDirs } from './trunkTree';
 
@@ -52,8 +53,15 @@ function watchSpec(dir: string, wc: Electron.WebContents) {
     specWatcher.on('error', () => { specWatcher?.close(); specWatcher = null; });
   } catch { specWatcher = null; }
 }
+import { commitSave, discardAll, discardUnsaved, inboxDoneOf, markInboxDone, renameTracked, writeTracked } from './pending';
 let dirty = false;
 let forceClose = false;
+/** 拼图缩成宽 320 的 PNG（开始页缩略图） */
+const thumbOf = (png: Uint8Array): Uint8Array | null => {
+  const img = nativeImage.createFromBuffer(Buffer.from(png));
+  if (img.isEmpty()) return null;
+  return new Uint8Array(img.resize({ width: Math.min(320, img.getSize().width), quality: 'good' }).toPNG());
+};
 const recentFile = () => join(app.getPath('userData'), 'recent.json');
 
 export function createWindow(opts: { width?: number; height?: number; show?: boolean; query?: Record<string, string> } = {}): BrowserWindow {
@@ -88,6 +96,8 @@ export function createWindow(opts: { width?: number; height?: number; show?: boo
   }
   if (!isShot) {
     win.on('close', (e) => {
+      // 没有未保存改动：上次保存后新写的图不会被任何已存页面引用，一并清掉
+      if (!dirty && !forceClose) discardAll();
       if (!dirty || forceClose) return;
       e.preventDefault();
       const r = dialog.showMessageBoxSync(win, {
@@ -99,7 +109,7 @@ export function createWindow(opts: { width?: number; height?: number; show?: boo
         cancelId: 2,
       });
       if (r === 0) win.webContents.send('menu', 'save-and-close' satisfies MenuAction);
-      else if (r === 1) { forceClose = true; win.close(); }
+      else if (r === 1) { discardAll(); forceClose = true; win.close(); }
     });
   }
   return win;
@@ -173,6 +183,22 @@ function buildMenu() {
 
 function registerIpc() {
   ipcMain.handle('recent:list', () => listRecent(recentFile()));
+  ipcMain.handle('recent:remove', (_e, dir: string) => {
+    if (!isShot) removeRecent(recentFile(), dir);
+  });
+  ipcMain.handle('recent:trash', async (_e, dir: string) => {
+    const chk = checkTrashable(dir, readRecent(recentFile()), homedir());
+    if (!chk.ok) return chk;
+    if (isShot) return { ok: false as const, message: '截图模式不做实际删除' };
+    try {
+      await shell.trashItem(dir);
+    } catch (err) {
+      return { ok: false as const, message: `移到废纸篓失败：${(err as Error).message}` };
+    }
+    forgetPending(dir);
+    removeRecent(recentFile(), dir);
+    return { ok: true as const };
+  });
   ipcMain.handle('dialog:chooseDirectory', async (e, title: string, defaultPath?: string) => {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined;
     const opts = { title, defaultPath, properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] };
@@ -204,12 +230,16 @@ function registerIpc() {
   });
   ipcMain.handle('pkg:create', (_e, args: CreateArgs) => createPackage(args));
   // 从多页 PDF 新建：建包、页面图放进待导入目录，并加进最近列表（之后从开始页打开）
-  ipcMain.handle('pkg:createWithPages', (_e, args: CreateArgs, pngs: Uint8Array[]) => {
-    const r = createPackageWithInbox(args, pngs);
-    if (r.ok && !isShot) addRecent(recentFile(), { path: r.dir, name: args.name.trim(), pages: 0, designErrors: 0, designWarns: 0, openedAt: Date.now() });
+  ipcMain.handle('pkg:createWithPages', (_e, args: CreateArgs, pngs: Uint8Array[], batch: string, batchPage: number) => {
+    const r = createPackageWithInbox(args, pngs, thumbOf);
+    if (r.ok && !isShot) addRecent(recentFile(), { path: r.dir, name: args.name.trim(), pages: 0, designErrors: 0, designWarns: 0, openedAt: Date.now(), batch, batchPage });
     return r;
   });
-  ipcMain.handle('pkg:takeInbox', (_e, dir: string) => (isShot ? [] : takeInbox(dir)));
+  ipcMain.handle('pkg:peekInbox', (_e, dir: string) => (isShot ? [] : peekInbox(dir).filter((it) => !inboxDoneOf(dir).has(it.file))));
+  ipcMain.handle('pkg:clearInboxItem', (_e, dir: string, file: string) => { if (!isShot) markInboxDone(dir, file); });
+  ipcMain.handle('pkg:discardUnsaved', (_e, dir: string) => { if (!isShot) discardUnsaved(dir); });
+  ipcMain.handle('recent:thumb', (_e, dir: string) => readThumb(dir));
+  ipcMain.handle('trunk:check', (_e, repo: string) => checkRepo(repo));
   ipcMain.handle('trunk:listDirs', (_e, repo: string, rel: string) => listTrunkDirs(repo, rel));
   ipcMain.handle('pkg:save', (_e, dir: string, canvas: CanvasFile, specText: string | null): SaveResult => {
     if (isShot) return { ok: false, message: '截图模式只读' };
@@ -223,6 +253,7 @@ function registerIpc() {
       const ex = err as NodeJS.ErrnoException;
       return { ok: false, code: ex.code, message: ex.message };
     }
+    commitSave(dir);
     return { ok: true, checks: recheck(dir) };
   });
   ipcMain.handle('pkg:saveCopy', (_e, dir: string, dest: string, canvas: CanvasFile, specText: string) => (isShot ? { ok: false, message: '截图模式只读' } : saveCopy(dir, dest, canvas, specText)));
@@ -236,8 +267,8 @@ function registerIpc() {
     clipboard.writeText(text);
     return true;
   });
-  ipcMain.handle('draft:write', (_e, dir: string, rel: string, data: Uint8Array) => writeDraftFile(dir, rel, data));
-  ipcMain.handle('draft:rename', (_e, dir: string, from: string, to: string) => renameDraftFile(dir, from, to));
+  ipcMain.handle('draft:write', (_e, dir: string, rel: string, data: Uint8Array) => (isShot ? writeDraftFile(dir, rel, data) : writeTracked(dir, rel, data)));
+  ipcMain.handle('draft:rename', (_e, dir: string, from: string, to: string) => (isShot ? renameDraftFile(dir, from, to) : renameTracked(dir, from, to)));
   ipcMain.handle('draft:ocrNavTitle', (_e, dir: string, rel: string) => {
     const abs = draftAbs(dir, rel);
     if (!abs) return null;
