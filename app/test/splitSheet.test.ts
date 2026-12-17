@@ -104,6 +104,28 @@ describe('splitSheet', () => {
     expect(connectors![30 * W + 100]).toBeFalsy();
   });
 
+  it('连线：大图里的橙色点划线（空隙比小图宽、近竖直、起笔在缝里）两页里的部分都擦掉', () => {
+    const img = canvas(3600, 720);
+    for (const y of [20, 380]) { frame(img, 1700, y, 200, 300); fill(img, 1702, y + 2, 196, 30, BLUE); textLines(img, 1700, y + 60, 200, 200); }
+    // 从上页文字区穿过缝（y 320–380）到下页：长划 30、空隙 13、点 4、空隙 13，偏离竖直 15°
+    const tan = Math.tan((15 * Math.PI) / 180), cos = Math.cos((15 * Math.PI) / 180);
+    const dots: [number, number][] = [];
+    for (let t = 0; t < 480 / cos; t++) {
+      const m = t % 60;
+      if (m < 30 || (m >= 43 && m < 47)) {
+        const y = 200 + Math.round(t * cos), x = 1830 - Math.round(t * cos * tan);
+        fill(img, x, y, 4, 4, ORANGE);
+        dots.push([x, y]);
+      }
+    }
+    const { boxes, connectors } = splitSheet(img);
+    expect(boxes).toHaveLength(2);
+    const W = img.width;
+    const missed = dots.filter(([x, y]) => !connectors![(y + 1) * W + x + 1]);
+    expect(missed).toEqual([]);
+    expect(connectors![40 * W + 1750]).toBeFalsy(); // 顶栏不擦
+  });
+
   it('补色：线压过的边框、顶栏接回原色，白底补白', () => {
     const img = grid();
     const { connectors, bg } = splitSheet(img);

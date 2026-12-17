@@ -4,7 +4,7 @@ import { attachNote, ocrLooksLikePage } from '../lib/splitSheet';
 import type { OcrLine, SheetBox } from '../lib/splitSheet';
 
 /** 拆图浮层：原图上叠着自动切出的候选框，改完点「建 N 个页面」。框坐标全部用原图像素。 */
-const props = defineProps<{ src: string; width: number; height: number; boxes: SheetBox[]; recognize?: (box: SheetBox) => Promise<OcrLine[] | null> }>();
+const props = defineProps<{ src: string; width: number; height: number; boxes: SheetBox[]; recognize?: (box: SheetBox) => Promise<OcrLine[] | null>; cancelLabel?: string }>();
 const emit = defineEmits<{ confirm: [boxes: SheetBox[], saveOverview: boolean]; whole: []; cancel: [] }>();
 
 interface Item { uid: number; x: number; y: number; w: number; h: number; kind: 'page' | 'note'; attachTo: number | null; manual: boolean; touched: boolean; ocr?: boolean }
@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
       <label><input v-model="saveOverview" type="checkbox" />原图存为总览图</label>
       <span class="sp" />
       <button class="btn" @click="emit('whole')">整张当一页</button>
-      <button class="btn" @click="emit('cancel')">取消</button>
+      <button class="btn" @click="emit('cancel')">{{ props.cancelLabel || '取消' }}</button>
       <button class="btn primary" :disabled="!pageCount" data-test="split-ok" @click="confirm">建 {{ pageCount }} 个页面</button>
     </div>
   </div>

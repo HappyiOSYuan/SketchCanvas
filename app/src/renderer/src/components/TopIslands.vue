@@ -43,7 +43,7 @@ const kickTitle = computed(() => {
 
 <template>
   <div class="island left" :class="{ compact }">
-    <button class="home-btn" title="切换需求包：回开始页，打开其他包或新建（有改动先自动保存）" aria-label="切换需求包" @click="emit('home')"><Icon name="folder-open" /><Icon name="chevron-down" /></button>
+    <button class="home-btn" title="回开始页：打开其他包或新建（有改动先自动保存）" aria-label="回开始页" @click="emit('home')"><Icon name="house" /></button>
     <span class="name">{{ name }}</span>
     <span v-if="!compact" class="path" :title="pathLabel">{{ pathLabel }}</span>
     <span class="badge">{{ pages }} 页</span>

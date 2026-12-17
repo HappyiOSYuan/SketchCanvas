@@ -20,7 +20,7 @@ function ok() {
         <span />
         <span style="display: flex; gap: 8px">
           <button class="btn" @click="store.ui.confirm = null">取消</button>
-          <button ref="okBtn" class="btn primary" @click="ok">{{ store.ui.confirm.okText }}</button>
+          <button ref="okBtn" class="btn" :class="store.ui.confirm.danger ? 'danger-solid' : 'primary'" @click="ok">{{ store.ui.confirm.okText }}</button>
         </span>
       </footer>
     </div>

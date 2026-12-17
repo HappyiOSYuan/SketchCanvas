@@ -2,8 +2,8 @@ import { mkdtempSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { defaultRows, rowDir, rowErrors } from '../src/renderer/src/lib/pdfImport';
-import { createPackageWithInbox, takeInbox } from '../src/main/create';
+import { defaultRows, filterRows, rowDir, rowErrors, rowStates, summarize } from '../src/renderer/src/lib/pdfImport';
+import { clearInboxItem, createPackageWithInbox, peekInbox, readThumb } from '../src/main/create';
 
 describe('多页 PDF 导入', () => {
   it('默认：画布里且当前包空 → 第 1 页导入当前包；开始页全部新建', () => {
@@ -31,19 +31,57 @@ describe('多页 PDF 导入', () => {
     expect(rowErrors([{ target: 'new', name: '标签', prefix: 'Label', dir: '/abs' }])).toEqual(['代码目录必须是 trunk 下的相对路径']);
   });
 
-  it('建包时页面图放进 drafts/inbox，打开时按顺序取出并删掉', () => {
+  it('建包时页面图放进 drafts/inbox；peek 不删，clear 一张一张删，空了删目录；缩略图另存', () => {
     const repo = mkdtempSync(join(tmpdir(), 'sa-pdfimport-'));
     const png = (n: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, n]);
-    const r = createPackageWithInbox({ repo, name: '拆包', prefix: 'Split', dir: 'Modules/拆包' }, [png(1), png(2)]);
+    const r = createPackageWithInbox({ repo, name: '拆包', prefix: 'Split', dir: 'Modules/拆包' }, [png(1), png(2)], (p) => new Uint8Array([9, p[4]]));
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(existsSync(join(r.dir, 'spec.yaml'))).toBe(true);
-    const got = takeInbox(r.dir);
-    expect(got.map((b) => b[4])).toEqual([1, 2]);
+    expect([...readThumb(r.dir)!]).toEqual([9, 1]);
+    const got = peekInbox(r.dir);
+    expect(got.map((b) => b.png[4])).toEqual([1, 2]);
+    expect(got.map((b) => b.file)).toEqual(['01.png', '02.png']);
+    // 取消拆图 = 不 clear：下次还在
+    expect(peekInbox(r.dir)).toHaveLength(2);
+    clearInboxItem(r.dir, '../../spec.yaml');
+    expect(existsSync(join(r.dir, 'spec.yaml'))).toBe(true);
+    clearInboxItem(r.dir, '01.png');
+    expect(peekInbox(r.dir).map((b) => b.file)).toEqual(['02.png']);
+    clearInboxItem(r.dir, '02.png');
     expect(existsSync(join(r.dir, 'drafts', 'inbox'))).toBe(false);
-    expect(takeInbox(r.dir)).toEqual([]);
+    expect(peekInbox(r.dir)).toEqual([]);
+    // 没有 thumb 函数就不写缩略图
+    const r2 = createPackageWithInbox({ repo, name: '标签', prefix: 'Label', dir: 'Modules/标签' }, [png(3)]);
+    if (r2.ok) expect(readThumb(r2.dir)).toBeNull();
     // 同名已存在且非空：不建
     expect(createPackageWithInbox({ repo, name: '拆包', prefix: 'Split', dir: 'Modules/拆包' }, [png(3)]).ok).toBe(false);
+  });
+});
+
+describe('汇总与筛选', () => {
+  const rows = [
+    { target: 'new' as const, name: '拆包', prefix: 'Split', dir: null },
+    { target: 'new' as const, name: '', prefix: '', dir: null },
+    { target: 'skip' as const, name: '', prefix: '', dir: null },
+    { target: 'current' as const, name: '', prefix: '', dir: null },
+  ];
+  it('summarize：新建 / 跳过 / 导入当前 / 有错的个数', () => {
+    // 第 2 行只是还没填（不算错）
+    expect(summarize(rows, rowErrors(rows))).toEqual({ created: 2, skipped: 1, current: 1, errors: 0, todo: 1 });
+    const dup = [{ target: 'new' as const, name: 'a', prefix: 'A', dir: null }, { target: 'new' as const, name: 'a', prefix: 'B', dir: null }];
+    expect(summarize(dup, rowErrors(dup))).toMatchObject({ errors: 2, todo: 0 });
+    expect(rowStates(dup, rowErrors(dup))).toEqual(['err', 'err']);
+    expect(rowStates(rows, rowErrors(rows))).toEqual(['ok', 'todo', 'skip', 'cur']);
+  });
+  it('filterRows：全部 / 新建 / 跳过 / 有错', () => {
+    const errs = rowErrors(rows);
+    expect(filterRows(rows, errs, 'all')).toEqual([0, 1, 2, 3]);
+    expect(filterRows(rows, errs, 'new')).toEqual([0, 1]);
+    expect(filterRows(rows, errs, 'skip')).toEqual([2]);
+    expect(filterRows(rows, errs, 'err')).toEqual([]);
+    const dup = [{ target: 'new' as const, name: 'a', prefix: 'A', dir: null }, { target: 'new' as const, name: 'a', prefix: 'B', dir: null }];
+    expect(filterRows(dup, rowErrors(dup), 'err')).toEqual([0, 1]);
   });
 });
 
@@ -65,5 +103,20 @@ describe('建包的保护', () => {
     if (!r.ok) expect(r.message).toContain('子目录');
     expect(existsSync(join(trunk, 'Modules', 'ModuleDocs'))).toBe(false);
     expect(createPackageWithInbox({ repo: trunk, name: '拆包', prefix: 'Split', dir: 'Modules/拆包' }, []).ok).toBe(true);
+  });
+});
+
+describe('checkRepo', () => {
+  it('空 / 不存在 / 子目录 / 正常', async () => {
+    const { checkRepo } = await import('../src/main/create');
+    const trunk = mkdtempSync(join(tmpdir(), 'sa-trunk-'));
+    mkdirSync(join(trunk, 'ModuleDocs'));
+    mkdirSync(join(trunk, 'Modules'));
+    expect(checkRepo('  ').state).toBe('empty');
+    expect(checkRepo(join(trunk, 'nope')).state).toBe('missing');
+    const r = checkRepo(join(trunk, 'Modules'));
+    expect(r.state).toBe('inside');
+    expect(r.root && join(trunk).endsWith(r.root.replace(/^~/, ''))).toBe(true);
+    expect(checkRepo(trunk).state).toBe('ok');
   });
 });

@@ -29,7 +29,7 @@ import type { SheetBox } from '../lib/splitSheet';
 import { inTrunkSpecs } from '../lib/kickoff';
 import {
   canvasBus, closeOverlays, copyKickoff, createPageFromImage, createPagesFromSheet, deleteLink, deleteScreen, flash, flushChecks, focusFinding, markMoved, openPopover, openSheet, params, readiness,
-  leaveToStart, recheck, redo, renameScreen, requestReveal, save, saveCopyAs, screenIds, store, undo,
+  goStart, leaveToStart, openDir, recheck, redo, renameScreen, requestReveal, save, saveBeforeLeave, saveCopyAs, screenIds, store, undo,
 } from '../store';
 import type { MenuAction } from '../../../shared/api';
 
@@ -249,10 +249,12 @@ function centerPoint() {
 }
 
 // 粘贴 / 拖入的每张图先过自动切框：切出 ≥ 2 块就打开拆图浮层，否则照旧建一页。
-interface SplitState { url: string; w: number; h: number; boxes: SheetBox[]; png: Uint8Array; bitmap: ImageBitmap; clean: ImageBitmap; spot: () => { x: number; y: number }; finish: () => void }
+interface SplitState { url: string; w: number; h: number; boxes: SheetBox[]; png: Uint8Array; bitmap: ImageBitmap; clean: ImageBitmap; spot: () => { x: number; y: number }; later: boolean; finish: (made?: boolean) => void }
 const split = ref<SplitState | null>(null);
 const splitView = ref<InstanceType<typeof SplitOverlay> | null>(null);
-let splitDone: Promise<void> = Promise.resolve();
+let splitDone: Promise<boolean> = Promise.resolve(false);
+/** 待拆图（inbox）那条路里用户点了「稍后再拆」 */
+let splitLater = false;
 
 const toDataUrl = (png: Uint8Array) => new Promise<string>((resolve, reject) => {
   const fr = new FileReader();
@@ -261,38 +263,40 @@ const toDataUrl = (png: Uint8Array) => new Promise<string>((resolve, reject) => 
   fr.readAsDataURL(new Blob([png as BlobPart], { type: 'image/png' }));
 });
 
-/** 处理一张图；开了拆图浮层时，等用户处理完（确认 / 整张当一页 / 取消）才返回。 */
-async function importImage(png: Uint8Array, spot: () => { x: number; y: number }): Promise<void> {
+/** 处理一张图；开了拆图浮层时，等用户处理完（确认 / 整张当一页 / 取消）才返回。返回「是否建了页面」（取消 = false）。 */
+async function importImage(png: Uint8Array, spot: () => { x: number; y: number }, later = false): Promise<boolean> {
   let sheet: Awaited<ReturnType<typeof decodeSheet>> | null = null;
   try { sheet = await decodeSheet(png); } catch { sheet = null; }
   const res = sheet ? splitSheet(sheet) : null;
   const boxes = res?.boxes ?? [];
-  if (!sheet || boxes.length < 2) { sheet?.bitmap.close(); await createPageFromImage(png, spot()); return; }
+  if (!sheet || boxes.length < 2) { sheet?.bitmap.close(); return !!(await createPageFromImage(png, spot())); }
   // 页面之间的连线（箭头、虚线）擦掉并按周围补色，裁出来的页面图里不带线；整张存档仍用原图
   let clean = sheet.bitmap;
   if (res?.connectors) { try { clean = await bitmapFrom(inpaint(sheet, res.connectors, res.bg), sheet.width, sheet.height); } catch { clean = sheet.bitmap; } }
   const url = await toDataUrl(png);
-  splitDone = new Promise<void>((resolve) => {
-    split.value = { url, w: sheet!.width, h: sheet!.height, boxes, png, bitmap: sheet!.bitmap, clean, spot, finish: () => { sheet!.bitmap.close(); if (clean !== sheet!.bitmap) clean.close(); split.value = null; resolve(); } };
+  splitDone = new Promise<boolean>((resolve) => {
+    split.value = { url, w: sheet!.width, h: sheet!.height, boxes, png, bitmap: sheet!.bitmap, clean, spot, later, finish: (made = false) => { sheet!.bitmap.close(); if (clean !== sheet!.bitmap) clean.close(); split.value = null; resolve(made); } };
   });
-  await splitDone;
+  return splitDone;
 }
 async function onSplitConfirm(boxes: SheetBox[], saveOverview: boolean) {
   const st = split.value;
   if (!st) return;
+  let made = false;
   try {
     const parts = await Promise.all(boxes.map(async (b) => ({ kind: b.kind, x: b.x, y: b.y, w: b.w, h: b.h, attachTo: b.attachTo ?? null, png: await cropPng(st.clean, b) })));
     const c = centerPoint();
     const ids = await createPagesFromSheet({ overview: saveOverview ? st.png : null, parts, center: { x: c.x, y: c.y } });
+    made = !!ids;
     if (ids) { await nextTick(); await new Promise((r) => setTimeout(r, 150)); void fit(); }
   } catch { flash('这张图裁不出来'); }
-  st.finish();
+  st.finish(made);
 }
 async function onSplitWhole() {
   const st = split.value;
   if (!st) return;
-  st.finish();
-  await createPageFromImage(st.png, st.spot());
+  const id = await createPageFromImage(st.png, st.spot());
+  st.finish(!!id);
 }
 /** 拆图浮层的文字识别兜底：裁出这块图交给主进程 Vision，返回识别出的行（不可用返回 null）。 */
 async function recognizeBox(b: SheetBox) {
@@ -300,7 +304,12 @@ async function recognizeBox(b: SheetBox) {
   if (!st) return null;
   return window.sa.ocrLines(await cropPng(st.clean, b));
 }
-const onSplitCancel = () => split.value?.finish();
+const onSplitCancel = () => {
+  const st = split.value;
+  if (!st) return;
+  if (st.later) splitLater = true;
+  st.finish();
+};
 
 const isPdfFile = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 const PDF_FAIL = 'PDF 读不出来（加密的 PDF 先解除密码）';
@@ -314,8 +323,16 @@ async function importPdfPages(r: { pages: Uint8Array[]; total: number }, spot: (
   const res = await openPdfImport({ pages: r.pages, total: r.total, currentName: store.spec.module?.name ?? '当前需求包', currentEmpty: screenIds.value.length === 0 });
   if (!res) return;
   let n = 0;
-  for (const i of res.current) await importImage(r.pages[i], spot(n++));
-  if (res.created.length) flash(`新建了 ${res.created.length} 个需求包：${res.created.map((c) => c.name).join('、')}。在开始页「最近」里打开，打开时切框`);
+  let allMade = true;
+  for (const i of res.current) { if (!(await importImage(r.pages[i], spot(n++)))) allMade = false; }
+  if (res.action && allMade) {
+    // 完成态里点了「打开第 1 个」/「回到开始页」：先存当前包再离开
+    if (!(await saveBeforeLeave())) return;
+    if (res.action === 'open-first' && res.created[0]) await openDir(res.created[0].dir);
+    else goStart();
+    return;
+  }
+  if (res.created.length) flash(`新建了 ${res.created.length} 个需求包：${res.created.map((c) => c.name).join('、')}。在开始页「最近打开」里打开，打开时切框`);
 }
 
 async function pasteImage() {
@@ -438,15 +455,19 @@ onMounted(() => {
   void takeInbox();
 });
 
-/** 从多页 PDF 新建的包：第一次打开时把待导入的页面图逐张走拆图 */
+/** 从多页 PDF 新建的包：打开时把待导入的页面图逐张走拆图；拆完（建了页面）登记一下，保存成功后主进程才删这张；不保存则留着下次再拆 */
 async function takeInbox() {
   const dir = store.pkg?.dir;
   if (!dir) return;
-  const pngs = await window.sa.takeInbox(dir);
-  if (!pngs.length) return;
+  const items = await window.sa.peekInbox(dir);
+  if (!items.length) return;
   await nextTick();
   await new Promise((r) => setTimeout(r, 200));
-  for (const png of pngs) await importImage(png, centerSpot);
+  splitLater = false;
+  for (const it of items) {
+    if (await importImage(it.png, centerSpot, true)) await window.sa.clearInboxItem(dir, it.file);
+    if (splitLater) { splitLater = false; await leaveToStart(); return; }
+  }
 }
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
@@ -645,7 +666,7 @@ async function doSave() { if (await save()) flash('已保存'); }
       <DialogFlows v-else-if="store.ui.dialog === 'flows'" />
     </Transition>
     <SplitOverlay
-      v-if="split" ref="splitView" :src="split.url" :width="split.w" :height="split.h" :boxes="split.boxes" :recognize="recognizeBox"
+      v-if="split" ref="splitView" :src="split.url" :width="split.w" :height="split.h" :boxes="split.boxes" :recognize="recognizeBox" :cancel-label="split.later ? '稍后再拆' : undefined"
       @confirm="onSplitConfirm" @whole="onSplitWhole" @cancel="onSplitCancel"
     />
     <ImageViewer v-if="overviewOpen && overviewSrcs.length" :srcs="overviewSrcs" title="总览图" @close="overviewOpen = false" />
