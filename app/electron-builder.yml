@@ -1,5 +1,6 @@
 appId: local.sketchcanvas.app
 productName: Sketch Canvas
+artifactName: Sketch-Canvas-${version}-${arch}.${ext}
 directories:
   output: dist
   buildResources: build
