@@ -37,6 +37,6 @@
     "vue-tsc": "^2.1.0"
   },
   "productName": "Sketch Canvas",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "author": "HappyiOSYuan"
 }
