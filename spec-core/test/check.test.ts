@@ -370,6 +370,20 @@ test('buildCheckContext：dirHasSwift 只看真实 .swift 文件', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('S01 附图 / 总览图：存在、不存在、不在 drafts/ 下', () => {
+  const raw = base();
+  raw.module.overviews = ['drafts/overview/a.png', 'x/b.png', 'drafts/overview/gone.png'];
+  raw.screens[0].attachments = ['drafts/notes/a-1.png', 'drafts/notes/gone.png', '/abs/c.png'];
+  const have = new Set(['drafts/overview/a.png', 'drafts/notes/a-1.png']);
+  const msgs = checkSpec(raw, { fileExists: (p) => have.has(p) }).filter((f) => f.id === 'S01' && f.level === 'warn').map((f) => f.message);
+  assert.deepEqual(msgs.sort(), [
+    'A：附图不存在：drafts/notes/gone.png',
+    'A：附图不在 drafts/ 下：/abs/c.png',
+    '总览图不存在：drafts/overview/gone.png',
+    '总览图不在 drafts/ 下：x/b.png',
+  ].sort());
+});
+
 function hasSwiftProbe(dir: string): boolean {
   try {
     return readdirSync(dir, { withFileTypes: true }).some((e) => (e.isFile() && e.name.endsWith('.swift')) || (e.isDirectory() && hasSwiftProbe(join(dir, e.name))));

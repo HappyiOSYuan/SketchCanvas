@@ -73,6 +73,7 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
   }
 
   // ---- S01 结构
+  const inDrafts = (p: string) => !isAbsolute(p) && p.startsWith('drafts/') && !p.split(/[\\/]/).includes('..');
   const ids = new Set<string>();
   for (const s of screens) {
     if (!str(s.id)) { add('S01', 'error', '有页面缺少 id'); continue; }
@@ -103,6 +104,11 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
     } else if (str(s.draft) && ctx.fileExists && !ctx.fileExists(s.draft)) {
       add('S01', 'warn', `${s.id}：草稿图不存在：${s.draft}`, s.id);
     }
+    for (const a of arr(s.attachments)) {
+      if (!str(a)) continue;
+      if (!inDrafts(a)) add('S01', 'warn', `${s.id}：附图不在 drafts/ 下：${a}`, s.id);
+      else if (ctx.fileExists && !ctx.fileExists(a)) add('S01', 'warn', `${s.id}：附图不存在：${a}`, s.id);
+    }
     for (const [k, v] of Object.entries(isObj(s.on) ? s.on : {})) {
       const val = typeof v === 'string' ? v : isObj(v) ? Object.keys(v)[0] : '';
       if (val) {
@@ -111,6 +117,11 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
         if (k === 'return_from_child' && !['keep', 'refresh', 'writeback'].includes(head)) add('S01', 'error', `${s.id}：on.return_from_child 只能是 keep/refresh/writeback`, s.id);
       }
     }
+  }
+  for (const o of arr(m.overviews)) {
+    if (!str(o)) continue;
+    if (!inDrafts(o)) add('S01', 'warn', `总览图不在 drafts/ 下：${o}`);
+    else if (ctx.fileExists && !ctx.fileExists(o)) add('S01', 'warn', `总览图不存在：${o}`);
   }
   const links: Link[] = arr(raw.links).filter(isObj) as Link[];
   links.forEach((l, i) => {

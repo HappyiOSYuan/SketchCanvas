@@ -18,7 +18,7 @@ const props = defineProps<{
   /** 需求包不在 <repo>/ModuleDocs/Specs/ 下 */
   outsideTrunk: boolean;
 }>();
-const emit = defineEmits<{ togglePanel: []; save: []; recheck: []; reveal: []; kickoff: []; openApis: []; openFlows: [] }>();
+const emit = defineEmits<{ togglePanel: []; save: []; recheck: []; reveal: []; kickoff: []; openApis: []; openFlows: []; home: [] }>();
 
 const menuOpen = ref(false);
 const ok = computed(() => (props.readiness?.designErrors ?? 0) === 0);
@@ -43,7 +43,7 @@ const kickTitle = computed(() => {
 
 <template>
   <div class="island left" :class="{ compact }">
-    <Icon name="folder-open" />
+    <button class="home-btn" title="切换需求包：回开始页，打开其他包或新建（有改动先自动保存）" aria-label="切换需求包" @click="emit('home')"><Icon name="folder-open" /><Icon name="chevron-down" /></button>
     <span class="name">{{ name }}</span>
     <span v-if="!compact" class="path" :title="pathLabel">{{ pathLabel }}</span>
     <span class="badge">{{ pages }} 页</span>

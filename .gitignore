@@ -4,6 +4,7 @@ out/
 .DS_Store
 DesignMockups/
 app/resources/navtitle
+app/resources/pdfpages
 examples/*
 !examples/demo/
 # 涉及内部工程的内容不上传（本地保留）

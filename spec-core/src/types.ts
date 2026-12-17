@@ -31,6 +31,8 @@ export interface Screen {
   title?: string;
   kind: string;
   draft: string;
+  /** 附图：包内相对路径（drafts/ 下），这页的需求说明截图，执行时和 draft 一起看 */
+  attachments?: string[];
   /** 本页代码目录（相对 repo，不含 ..）；缺省 = module.dir */
   dir?: string;
   design: string;
@@ -76,6 +78,8 @@ export interface Spec {
     dir: string;
     prefix: string;
     legacy?: string;
+    /** 总览图：用户贴进来的原始拼图，只作参考，页面和连线以 spec 为准 */
+    overviews?: string[];
     services?: string[];
     sources?: { api_doc?: string; tests?: string; tests_sections?: string[] };
     entries?: { from: string; trigger?: string; to: string; action?: string }[];
@@ -97,8 +101,10 @@ export const RULE_GATE: Record<string, Gate> = {
   S08: 'accept',
 };
 
-/** 页面类型：暂时只有这两种（用户 2026-12-16） */
-export const KINDS = ['swiftui', 'form'];
+/** 页面类型（用户 2026-12-17）：值存小写标识，界面和任务计划显示基类；新建页面默认 swiftui */
+export const KINDS = ['swiftui', 'form', 'jlybase'];
+export const KIND_LABELS: Record<string, string> = { swiftui: 'SwiftUI', form: 'GFForm', jlybase: 'JLYBaseViewController' };
+export const kindLabel = (k: string) => KIND_LABELS[k] ?? k;
 export const ACTIONS = ['push', 'present', 'pop', 'popTo', 'dismiss', 'stay', 'replace_root'];
 export const COMPONENTS = ['top_warning', 'top_failed', 'top_success', 'inline_red', 'alert', 'toast', 'empty_state'];
 export const ON_VALUES = ['keep', 'clear', 'writeback', 'revoke', 'refresh', 'same_as_back', 'n/a'];

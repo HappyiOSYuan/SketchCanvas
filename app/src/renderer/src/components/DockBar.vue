@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import Icon from './Icon.vue';
 
-defineProps<{ tool: 'select' | 'pan' | 'link'; zoom: number; canUndo: boolean; canRedo: boolean; shift: number }>();
-const emit = defineEmits<{ 'update:tool': ['select' | 'pan' | 'link']; zoomIn: []; zoomOut: []; fit: []; undo: []; redo: [] }>();
+defineProps<{ tool: 'select' | 'pan' | 'link'; zoom: number; canUndo: boolean; canRedo: boolean; shift: number; hasOverview?: boolean }>();
+const emit = defineEmits<{ 'update:tool': ['select' | 'pan' | 'link']; zoomIn: []; zoomOut: []; fit: []; undo: []; redo: []; overview: [] }>();
 </script>
 
 <template>
@@ -19,5 +19,6 @@ const emit = defineEmits<{ 'update:tool': ['select' | 'pan' | 'link']; zoomIn: [
     <button class="tool" title="放大（⌘+）" @click="emit('zoomIn')"><Icon name="plus" /></button>
     <span class="sep" />
     <button class="tool" title="适应全部（⌘0）" @click="emit('fit')"><Icon name="maximize" /><span class="lbl">适应全部</span></button>
+    <button v-if="hasOverview" class="tool" title="总览图：拆图时存下的原始拼图" @click="emit('overview')"><Icon name="layout-grid" /><span class="lbl">总览图</span></button>
   </div>
 </template>

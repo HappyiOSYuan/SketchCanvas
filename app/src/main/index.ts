@@ -9,12 +9,13 @@ import { DRAFT_SCHEME } from '../shared/api';
 import type { CanvasFile, CreateArgs, MenuAction, SaveResult } from '../shared/api';
 import { writeCanvas } from './canvas';
 import { saveCopy } from './copy';
-import { createPackage } from './create';
+import { createPackage, createPackageWithInbox, takeInbox } from './create';
 import { repoRoot, skillPathOf } from './skillHome';
 import { resolveDraftPath } from './draft';
 import { parseDocument } from 'yaml';
 import { draftAbs, renameDraftFile, writeDraftFile } from './draftFiles';
-import { navtitleBinary, ocrNavTitle } from './ocr';
+import { navtitleBinary, ocrLines, ocrNavTitle } from './ocr';
+import { filePathsFromPlist, isPdf, pdfpagesBinary, renderPdf } from './pdf';
 import { checkText, loadApiDoc, loadTests, openPackage, recheck } from './project';
 import { atomicWrite } from './atomic';
 import { addRecent, listRecent } from './recent';
@@ -138,7 +139,7 @@ function buildMenu() {
             const wc = (win as BrowserWindow | undefined)?.webContents ?? BrowserWindow.getFocusedWindow()?.webContents;
             if (!wc) return;
             // 剪贴板里有图：交给画布新建页面；否则照常粘贴文字
-            if (!clipboardImage().isEmpty()) wc.send('menu', 'paste-image' satisfies MenuAction);
+            if (clipboardPdf() || !clipboardImage().isEmpty()) wc.send('menu', 'paste-image' satisfies MenuAction);
             else wc.paste();
           },
         },
@@ -192,7 +193,7 @@ function registerIpc() {
       const pages = Array.isArray(r.data.spec.screens) ? r.data.spec.screens.length : 0;
       addRecent(recentFile(), {
         path: r.data.dir,
-        name: r.data.spec.module?.name ?? r.data.dir,
+        name: r.data.spec.module?.name != null ? String(r.data.spec.module.name) : r.data.dir,
         pages,
         designErrors: r.data.checks.design.filter((f) => f.level === 'error').length,
         designWarns: r.data.checks.design.filter((f) => f.level === 'warn').length,
@@ -202,6 +203,13 @@ function registerIpc() {
     return r;
   });
   ipcMain.handle('pkg:create', (_e, args: CreateArgs) => createPackage(args));
+  // 从多页 PDF 新建：建包、页面图放进待导入目录，并加进最近列表（之后从开始页打开）
+  ipcMain.handle('pkg:createWithPages', (_e, args: CreateArgs, pngs: Uint8Array[]) => {
+    const r = createPackageWithInbox(args, pngs);
+    if (r.ok && !isShot) addRecent(recentFile(), { path: r.dir, name: args.name.trim(), pages: 0, designErrors: 0, designWarns: 0, openedAt: Date.now() });
+    return r;
+  });
+  ipcMain.handle('pkg:takeInbox', (_e, dir: string) => (isShot ? [] : takeInbox(dir)));
   ipcMain.handle('trunk:listDirs', (_e, repo: string, rel: string) => listTrunkDirs(repo, rel));
   ipcMain.handle('pkg:save', (_e, dir: string, canvas: CanvasFile, specText: string | null): SaveResult => {
     if (isShot) return { ok: false, message: '截图模式只读' };
@@ -235,6 +243,16 @@ function registerIpc() {
     if (!abs) return null;
     return ocrNavTitle(abs, { binary: navtitleBinary({ appPath: app.getAppPath(), packaged: app.isPackaged, resourcesPath: process.resourcesPath }) });
   });
+  ipcMain.handle('ocr:lines', (_e, png: Uint8Array) => ocrLines(png, { binary: navtitleBinary({ appPath: app.getAppPath(), packaged: app.isPackaged, resourcesPath: process.resourcesPath }) }));
+  // 剪贴板里的页面图：PDF（Finder 里拷贝的 .pdf 文件，或别的应用拷出的 PDF 数据）每页一张；否则是那张图
+  ipcMain.handle('clipboard:readPages', async () => {
+    const pdf = clipboardPdf();
+    if (pdf) { const r = await renderPdf(pdf, { binary: pdfBinary() }); return r ? { ...r, pdf: true } : { pages: [], total: 0, pdf: true }; }
+    const img = clipboardImage();
+    return img.isEmpty() ? null : { pages: [new Uint8Array(img.toPNG())], total: 1, pdf: false };
+  });
+  // PDF 字节或文件路径（开始页「从 PDF 新建」选的文件）
+  ipcMain.handle('pdf:render', (_e, src: Uint8Array | string) => (typeof src === 'string' ? (/\.pdf$/i.test(src) ? renderPdf(src, { binary: pdfBinary() }) : null) : isPdf(src) ? renderPdf(src, { binary: pdfBinary() }) : null));
   ipcMain.handle('clipboard:readImage', () => {
     const img = clipboardImage();
     return img.isEmpty() ? null : new Uint8Array(img.toPNG());
@@ -279,17 +297,42 @@ void app.whenReady().then(async () => {
 app.on('window-all-closed', () => { if (!isShot && process.platform !== 'darwin') app.quit(); });
 
 
-/** 剪贴板里的图：截图（图像数据）优先；在 Finder 里拷贝的图片文件（只有文件 URL）也读出来。 */
-function clipboardImage(): Electron.NativeImage {
-  const img = clipboard.readImage();
-  if (!img.isEmpty()) return img;
+const pdfBinary = () => pdfpagesBinary({ appPath: app.getAppPath(), packaged: app.isPackaged, resourcesPath: process.resourcesPath });
+
+/**
+ * 剪贴板里拷贝的文件（真实路径）。Finder 写的 public.file-url 常是文件引用（file:///.file/id=…，看不出扩展名），
+ * 所以先读 NSFilenamesPboardType（plist 里是真实路径），再退回 file-url。
+ */
+function clipboardFiles(): string[] {
+  const plist = clipboard.read('NSFilenamesPboardType');
+  if (plist) {
+    const paths = filePathsFromPlist(plist);
+    if (paths.length) return paths;
+  }
   const raw = clipboard.read('public.file-url');
-  if (!raw) return img;
+  if (!raw) return [];
   try {
     const file = decodeURIComponent(new URL(raw).pathname);
-    if (/\.(png|jpe?g|gif|webp|heic|tiff?|bmp)$/i.test(file)) return nativeImage.createFromPath(file);
-  } catch { /* 不是文件 URL */ }
-  return img;
+    return file.startsWith('/.file/') ? [] : [file];
+  } catch { return []; }
+}
+
+/** 剪贴板里的 PDF：拷贝的 .pdf 文件（返回路径；先于图像判断，拷贝文件时剪贴板里还有一张文件图标）或 PDF 数据（返回字节）；没有返回 null。 */
+function clipboardPdf(): string | Uint8Array | null {
+  const file = clipboardFiles().find((f) => /\.pdf$/i.test(f));
+  if (file) return file;
+  const buf = clipboard.readBuffer('com.adobe.pdf');
+  return buf.length && isPdf(new Uint8Array(buf)) ? new Uint8Array(buf) : null;
+}
+
+/** 剪贴板里的图：拷贝的图片文件优先（否则读到的是文件图标）；其次截图等图像数据。 */
+function clipboardImage(): Electron.NativeImage {
+  const file = clipboardFiles().find((f) => /\.(png|jpe?g|gif|webp|heic|tiff?|bmp)$/i.test(f));
+  if (file) {
+    const img = nativeImage.createFromPath(file);
+    if (!img.isEmpty()) return img;
+  }
+  return clipboard.readImage();
 }
 
 /** 改名 SketchAnalysis → Sketch Canvas（2026-12-16）：最近打开列表从旧数据目录搬过来一次。 */

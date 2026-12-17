@@ -25,6 +25,7 @@ module:
   prefix: Memo                       # 类名 = GF + prefix + 页面 id
   legacy: ~/path/to/old/impl         # 可选：旧实现参考
   services: [noteSave]               # 需注册的服务，可选
+  overviews: [drafts/overview/20261217-101500.png]   # 可选：总览图（贴进来的原始拼图），只作参考，页面和连线以 spec 为准
   sources:
     api_doc: api.md                  # 接口文档（相对包目录 / repo，或绝对路径）
     tests: ModuleDocs/TestChecklists/便签测试清单.md
@@ -43,8 +44,9 @@ run:
 screens:
   - id: NoteList                     # → GFMemoNoteList
     title: 便签                      # 导航标题
-    kind: swiftui                    # swiftui | form（暂时只有这两种）
+    kind: swiftui                    # swiftui | form | jlybase
     draft: drafts/NoteList.png       # 没有图写 draft: none 并在 note 说明
+    attachments: [drafts/notes/20261217-101500-1.png]   # 可选：附图 = 这页的需求说明截图（drafts/ 下），执行时和草稿一起看，图里文字按需求理解
     dir: Modules/便签/List           # 可选：本页代码目录（相对 repo），缺省 = module.dir；画布里从工程文件夹树选，不手打
     design: direct                   # direct（照草稿做）| directions（先出方向，走方向门）
     prompts:
@@ -123,7 +125,7 @@ decisions:                           # 偏离文档 / 清单、口径变更的�
 ```
 
 ### 枚举
-- `screen.kind`：swiftui（SwiftUI 宿主页）、form（GFForm）。暂时只有这两种
+- `screen.kind`：swiftui（SwiftUI 宿主页，新建默认）、form（GFForm）、jlybase（JLYBaseViewController）
 - `link.action`：push、present、pop、popTo、dismiss、stay、replace_root
 - `message.component`：top_warning（showMessageWarning）、top_failed（JLYTopBanner failed）、top_success、inline_red、alert、toast、empty_state
 - `on.*`：keep、clear、writeback、revoke、refresh、same_as_back、n/a；写成 `值: 说明` 也可以（冒号前是枚举）
@@ -133,7 +135,7 @@ decisions:                           # 偏离文档 / 清单、口径变更的�
 
 | 编号 | 级别 | 检查 |
 |---|---|---|
-| S01 | error | 结构与必填项；id 唯一；`link.to`、`flows.screens`、`popTo` 目标、`entries.to` 都指向存在的页面；页面 id 不能还是 `PageN`（会成为类名）；module.dir 在 repo 里已有 `.swift` 代码时报 warn（新页面会建进已有模块） |
+| S01 | error | 结构与必填项；id 唯一；`link.to`、`flows.screens`、`popTo` 目标、`entries.to` 都指向存在的页面；页面 id 不能还是 `PageN`（会成为类名）；module.dir 在 repo 里已有 `.swift` 代码时报 warn（新页面会建进已有模块）；`attachments` / `overviews` 的文件不存在、或路径不在 `drafts/` 下报 warn |
 | S02 | error | 每个页面有 `apis` 或明确写 `apis: none` |
 | S03 | error | 每个 `ref` / `endpoint` 能在接口文档里找到，两者对得上；请求方式从文档读出（JSON / 表单），写进报告 |
 | S04 | error | **跳转分支覆盖（只对 `branches` 里用户确认的字段）**：它的每个取值（文档列出的，含 null；或 `values` 手填的）在这一页都要有 `when: 字段=值` 的连线，或写进 `ignore` 并给原因。声明了字段但文档没列取值、也没写 `values` → error。程序自动识别出的「疑似跳转字段」（说明里含页面 / 跳转且列了 ≥2 个码）只出 info 提示，不报 error（按返回值跳转只是少数模块的情况） |

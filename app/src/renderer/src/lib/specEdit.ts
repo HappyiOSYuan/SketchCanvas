@@ -165,6 +165,24 @@ export function screenDel(spec: Spec, id: string, sub: YamlPath): SpecPatch[] {
   return i < 0 ? [] : delPath(spec, ['screens', i, ...sub]);
 }
 
+/** 给某页追加附图（包内相对路径，drafts/ 下）。 */
+export function addAttachmentPatches(spec: Spec, id: string, rel: string): SpecPatch[] {
+  const i = screenIndex(spec, id);
+  return i < 0 ? [] : appendTo(spec, ['screens', i, 'attachments'], rel);
+}
+/** 去掉某页的第 ai 张附图（只改 spec，不删文件）；删光时连 attachments 键一起删。 */
+export function removeAttachmentPatches(spec: Spec, id: string, ai: number): SpecPatch[] {
+  const i = screenIndex(spec, id);
+  if (i < 0) return [];
+  const cur = spec.screens[i].attachments;
+  if (!Array.isArray(cur) || ai < 0 || ai >= cur.length) return [];
+  return cur.length <= 1 ? [{ op: 'delete', path: ['screens', i, 'attachments'] }] : removeIndices(spec, ['screens', i, 'attachments'], [ai]);
+}
+/** 追加总览图（module.overviews）。 */
+export function addOverviewPatches(spec: Spec, rel: string): SpecPatch[] {
+  return appendTo(spec, ['module', 'overviews'], rel);
+}
+
 /** 加接口：apis 缺失或写成 none 时重建成列表；ref 文档没编号就不写。 */
 export function addApiPatches(spec: Spec, id: string, api: { ref?: string; endpoint: string }): SpecPatch[] {
   const i = screenIndex(spec, id);

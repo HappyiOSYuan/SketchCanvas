@@ -6,6 +6,7 @@ import type { PageData } from '../lib/graph';
 import { fileToPng } from '../lib/image';
 import { draftBust, flash, openSheet, renameScreen, replaceDraft, store } from '../store';
 import Icon from './Icon.vue';
+import { kindLabel } from '../../../../../spec-core/src/types';
 
 const props = defineProps<{ data: PageData; selected?: boolean }>();
 const src = computed(() => (props.data.draftRel ? `sa-draft://pkg/${props.data.draftRel.split('/').map(encodeURIComponent).join('/')}?v=${draftBust.value}` : ''));
@@ -70,6 +71,7 @@ async function finish(save: boolean) {
     <div v-if="data.draftState === 'ok'" class="sc-thumb">
       <img :src="src" :alt="data.id" draggable="false" />
       <span v-if="data.dirTag" class="dir-tag" :title="`本页代码目录：${data.dirTag}`"><Icon name="folder" />{{ data.dirTag }}</span>
+      <span v-if="data.attachCount" class="sc-att" :title="`${data.attachCount} 张需求说明截图（附图）`">附图 {{ data.attachCount }}</span>
     </div>
     <div v-else-if="data.draftState === 'missing'" class="sc-thumb missing" :title="data.draftRel ?? ''">
       <Icon name="file-x" />
@@ -88,7 +90,7 @@ async function finish(save: boolean) {
     </div>
     <div class="sc-foot">
       <span>{{ data.apiCount }} 接口</span>
-      <span class="kind mono" :class="{ def: data.kindDefault }" :title="data.kindDefault ? 'kind 还是默认值，没确认' : ''">{{ data.kindDefault ? `默认: ${data.kind}` : data.kind }}</span>
+      <span class="kind mono" :class="{ def: data.kindDefault }" :title="data.kindDefault ? 'kind 还是默认值，没确认' : ''">{{ data.kindDefault ? `默认: ${kindLabel(data.kind)}` : kindLabel(data.kind) }}</span>
     </div>
     <div v-if="data.ports.length" class="ports" aria-label="跳转分支端口">
       <div

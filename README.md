@@ -14,11 +14,11 @@
 
 ## 下载安装
 
-1. 打开本仓库的 **Releases** 页面，下载 `Sketch-Canvas-1.0.1-arm64.zip`。
+1. 打开本仓库的 **Releases** 页面，下载 `Sketch Canvas-<版本>-universal-mac.zip`（Apple 芯片和 Intel 通用）。
 2. 解压，把 `Sketch Canvas.app` 拖进「应用程序」。
-3. 应用没有签名：**第一次请右键 → 打开**（直接双击会被系统拦下）。
+3. 应用只有临时签名、没有公证：**第一次请右键 → 打开**（直接双击会被系统拦下）。若提示「已损坏」，在终端执行一次 `xattr -cr "/Applications/Sketch Canvas.app"`。
 
-限制：仅 macOS、仅 Apple Silicon（arm64）。
+限制：仅 macOS 13 及以上（Apple 芯片、Intel 都可以）；不支持 Windows。
 
 ## 使用流程
 
@@ -26,7 +26,7 @@
 
    ![开始页](docs/images/01-start.png)
 
-2. **贴草稿图**：把草稿截图粘贴到画布，每张图成为一个页面；会自动识别导航标题（macOS Vision 文字识别），填页面名和标题。
+2. **贴草稿图**：把草稿截图（或 PDF，每页按矢量高清渲染成图，最多 20 页；WPS / Excel 导出带网格线的也能切）粘贴或拖到画布，每张图成为一个页面；会自动识别导航标题（macOS Vision 文字识别），填页面名和标题。
 
    ![粘贴草稿图](docs/images/02-paste-draft.png)
 
@@ -71,7 +71,8 @@ npm i
 npm run dev          # 开发运行
 npm test             # 单元测试
 npm run typecheck
-npm run dist         # 打包到 app/dist/（未签名，arm64）
+npm run dist         # 打包到 app/dist/mac-universal/（通用二进制，临时签名）
+npm run dist:share   # 打成可分发的 zip：app/dist/Sketch Canvas-<版本>-universal-mac.zip
 npm run shot         # 用 examples/demo 生成界面截图（SA_SHOT_DIR 指定输出目录）
 ```
 

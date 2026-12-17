@@ -42,6 +42,10 @@ function rewrite(id: string, m: string): string | null {
       if (/^design 只能是/.test(m)) return '设计方式只能是 direct（照草稿做）或 directions（先出方向）';
       if (/^draft: none 时必须在 note 说明原因/.test(m)) return '这页没有草稿图，要在备注里写原因';
       if ((r = /^草稿图不存在：(.+)$/.exec(m))) return `草稿图文件不见了（${r[1]}）：重新选择，或粘贴替换`;
+      if ((r = /^附图不存在：(.+)$/.exec(m))) return `这页的附图找不到了：${r[1].split('/').pop()}`;
+      if (/^附图不在 drafts\/ 下/.test(m)) return '这页的附图要放在 drafts/ 里';
+      if (/^总览图不存在：/.test(m)) return '总览图找不到了';
+      if (/^总览图不在 drafts\/ 下/.test(m)) return '总览图要放在 drafts/ 里';
       if ((r = /^on\.(\w+) 的值「(.+?)」/.exec(m))) return `返回行为里「${r[1]}」写成了「${r[2]}」，要从列表里选`;
       if (/^on\.return_from_child 只能是/.test(m)) return '子页返回本页时只能选 keep / refresh / writeback';
       if ((r = /^links\[(\d+)\]：trigger 必填$/.exec(m))) return `第 ${Number(r[1]) + 1} 条连线要写触发（按钮名 / 行点击 / 失焦…）`;

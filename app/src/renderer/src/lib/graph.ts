@@ -38,6 +38,8 @@ export interface PageData {
   ports: PortInfo[];
   /** kind 还是新建时的默认值、没确认过 */
   kindDefault: boolean;
+  /** 附图张数 */
+  attachCount: number;
 }
 export interface EntryData { from: string; trigger: string }
 
@@ -210,6 +212,7 @@ export function buildGraph(spec: Spec, canvas: CanvasFile, opts: BuildOptions): 
       chips,
       ports: screenPorts(s, links, doc, { card: true }),
       kindDefault: opts.kindDefault?.has(s.id) ?? false,
+      attachCount: Array.isArray(s.attachments) ? s.attachments.length : 0,
     };
     nodes.push({ id: s.id, type: 'page', position: positions[s.id], width: PAGE_W, height: PAGE_H, data });
   }

@@ -7,6 +7,7 @@ import { expandIds } from './tests.js';
 import type { TestItem } from './tests.js';
 import type { TestSuggestion } from './suggest.js';
 import type { ApiRef, BranchDecl, Finding, Flow, Link, Message, Screen, Spec } from './types.js';
+import { kindLabel } from './types.js';
 
 export interface PlanContext {
   apiDoc?: ApiDoc | null;
@@ -129,8 +130,10 @@ function screenMd(spec: Spec, s: Screen, ctx: PlanContext): string {
   const out: string[] = [];
   const draft = s.draft === 'none' || !s.draft ? '无草稿图' : resolve(ctx.specDir ?? '.', s.draft);
   out.push(`# ${s.id}（${className(spec, s.id)}）`, '');
-  out.push(`导航标题：${s.title || spec.module.name}｜kind：${s.kind}｜design：${s.design}｜草稿图：${draft}`, '');
+  out.push(`导航标题：${s.title || spec.module.name}｜kind：${s.kind}（${kindLabel(s.kind)}）｜design：${s.design}｜草稿图：${draft}`, '');
   if (s.note) out.push(`备注：${s.note}`, '');
+  const att = arr<string>(s.attachments).map((a) => resolve(ctx.specDir ?? '.', a));
+  if (att.length) out.push(`附图：${att.join('、')}（需求说明截图，按图里文字理解）`, '');
 
   out.push('## 提示词', '');
   const doList = arr<string>(s.prompts?.do);
@@ -269,7 +272,10 @@ export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
 
   p.push('## 1. 概况', '');
   if (errors > 0) p.push(`未就绪：${errors} 个 error，见 report.md`, '');
-  p.push(`- 模块名：${m.name}`, `- repo：${m.repo}`, `- dir：${m.dir}`, `- 页面数：${spec.screens.length}`, `- 连线数：${linkCount}`, `- 就绪检查：${errors} 个 error，${warns} 个 warn`, '');
+  p.push(`- 模块名：${m.name}`, `- repo：${m.repo}`, `- dir：${m.dir}`, `- 页面数：${spec.screens.length}`, `- 连线数：${linkCount}`, `- 就绪检查：${errors} 个 error，${warns} 个 warn`);
+  const ovs = arr<string>(m.overviews).map((a) => resolve(ctx.specDir ?? '.', a));
+  if (ovs.length) p.push(`- 总览图：${ovs.join('、')}（只作参考，以 spec 为准）`);
+  p.push('');
 
   p.push('## 2. 骨架命令', '');
   const repoAbs = expandHome(m.repo);
@@ -326,7 +332,7 @@ export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
   const step = (id: string, tag = '') => {
     n++;
     const s = byId.get(id)!;
-    p.push(`${n}. ${id}｜${className(spec, id)}｜kind：${s.kind}｜design：${s.design}｜依赖：${stepDeps(spec, id)}｜screens/${id}.md${tag}`);
+    p.push(`${n}. ${id}｜${className(spec, id)}｜kind：${s.kind}（${kindLabel(s.kind)}）｜design：${s.design}｜依赖：${stepDeps(spec, id)}｜screens/${id}.md${tag}`);
   };
   for (const id of reachable) step(id);
   for (const id of unreachable) step(id, '｜入口不可达');

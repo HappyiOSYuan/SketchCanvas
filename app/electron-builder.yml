@@ -12,10 +12,16 @@ files:
 extraResources:
   - from: resources/navtitle
     to: navtitle
+  - from: resources/pdfpages
+    to: pdfpages
 mac:
   target:
-    - target: dir
-      arch: [arm64]
+    - target: zip
+      arch: [universal]
+  minimumSystemVersion: "13.0"
+  # 两种芯片的包合并时，原生小工具本身已是通用二进制，原样放进去
+  x64ArchFiles: "Contents/Resources/{navtitle,pdfpages}"
   icon: build/icon.icns
-  identity: null
+  identity: "-" # 临时签名（ad-hoc）：Apple 芯片要求代码至少有签名；没有开发者证书，下载后仍需右键打开一次
+  hardenedRuntime: false # 临时签名配 hardened runtime 会因库校验启动失败；正式签名公证时再打开
   category: public.app-category.developer-tools

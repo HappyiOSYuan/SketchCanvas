@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { KINDS } from '../../../../../spec-core/src/types';
+import { KINDS, kindLabel } from '../../../../../spec-core/src/types';
 import { fileToPng } from '../lib/image';
 import { unconfirmedStates } from '../lib/specEdit';
 import {
-  acceptOcrSuggest, clearField, confirmAllDefaults, confirmKind, deleteScreen, deleteLink, draftBust, editField, links, openPopover, renameScreen, replaceDraft,
-  requestReveal, screenById, screenIds, setKind, store, addLink, updateLink,
+  acceptOcrSuggest, addAttachment, clearField, confirmAllDefaults, confirmKind, deleteScreen, deleteLink, draftBust, editField, links, openPopover, renameScreen, replaceDraft,
+  removeAttachment, requestReveal, screenById, screenIds, setKind, store, addLink, updateLink,
 } from '../store';
 import type { Link } from '../../../shared/api';
 import { cleanLink } from '../lib/specEdit';
 import DirPicker from './DirPicker.vue';
+import ImageViewer from './ImageViewer.vue';
 import Icon from './Icon.vue';
 import LinkForm from './LinkForm.vue';
 import SheetApis from './SheetApis.vue';
@@ -36,6 +37,16 @@ const ocrSuggest = computed(() => {
   const t = s ? store.ocr[s.id]?.suggest : undefined;
   return t && t !== (s?.title ?? '') ? t : '';
 });
+const attachments = computed(() => (Array.isArray(screen.value?.attachments) ? screen.value!.attachments!.filter((x) => typeof x === 'string') : []));
+const attSrc = (rel: string) => `sa-draft://pkg/${rel.split('/').map(encodeURIComponent).join('/')}`;
+const viewerAt = ref<number | null>(null);
+async function pasteAttachment() {
+  const s = screen.value;
+  if (!s) return;
+  const png = await window.sa.readClipboardImage();
+  if (!png) { store.toast = '剪贴板里没有图片'; return; }
+  await addAttachment(s.id, png);
+}
 const dirIsDefault = computed(() => !screen.value?.dir);
 const effectiveDir = computed(() => screen.value?.dir || defaultDir.value);
 const draftRel = computed(() => (screen.value && typeof screen.value.draft === 'string' && screen.value.draft !== 'none' && screen.value.draft !== '' ? screen.value.draft : ''));
@@ -162,7 +173,7 @@ function close() { store.ui.sheetId = null; }
           <div class="field-label"><span>页面类型 <span class="mono">kind</span></span><span v-if="kindDefault" class="tag-default">默认 · 未确认</span></div>
           <div class="kind-row" :class="{ def: kindDefault }">
             <select class="input" :value="screen.kind" @change="setKind(screen.id, ($event.target as HTMLSelectElement).value)">
-              <option v-for="k in KINDS" :key="k" :value="k">{{ k }}</option>
+              <option v-for="k in KINDS" :key="k" :value="k">{{ kindLabel(k) }}</option>
             </select>
             <button v-if="kindDefault" class="btn sm" @click="confirmKind(screen.id)">确认</button>
           </div>
@@ -180,6 +191,16 @@ function close() { store.ui.sheetId = null; }
               <input ref="fileInput" type="file" accept="image/*" hidden @change="onFile" />
             </div>
           </div>
+        </div>
+        <div class="fld2" data-test="attachments">
+          <div class="field-label"><span>附图 <span class="mono">attachments</span></span><span class="hint">需求说明截图，执行时和草稿图一起看</span></div>
+          <div v-if="attachments.length" class="att-list">
+            <div v-for="(a, ai) in attachments" :key="a" class="att-item" :title="a">
+              <button class="att-open" aria-label="放大查看附图" @click="viewerAt = ai"><img :src="attSrc(a)" alt="附图" draggable="false" /></button>
+              <button class="att-del" aria-label="去掉这张附图（不删文件）" title="从 spec 去掉（文件不删）" @click="removeAttachment(screen.id, ai)"><Icon name="x" /></button>
+            </div>
+          </div>
+          <button class="btn sm" @click="pasteAttachment"><Icon name="copy" />粘贴添加</button>
         </div>
         <div class="fld2">
           <div class="field-label"><span>代码目录 <span class="mono">dir</span></span><span v-if="dirIsDefault" class="tag-default">默认 = module.dir</span></div>
@@ -231,6 +252,7 @@ function close() { store.ui.sheetId = null; }
       </section>
     </div>
   </aside>
+  <ImageViewer v-if="viewerAt !== null && attachments.length" :srcs="attachments.map(attSrc)" :start="viewerAt" title="附图" @close="viewerAt = null" />
   <Transition name="modal">
     <DirPicker v-if="picking && screen" :repo="module_?.repo ?? ''" :initial="effectiveDir" @close="picking = false" @pick="pickDir" />
   </Transition>

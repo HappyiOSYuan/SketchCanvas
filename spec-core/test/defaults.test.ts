@@ -12,13 +12,13 @@ import * as api from '../src/index.js';
 test('newScreen：只填必需字段 + 默认值，apis 不写', () => {
   const s = newScreen({ id: 'Foo' });
   assert.deepEqual(s, {
-    id: 'Foo', title: 'Foo', kind: 'form', draft: 'drafts/Foo.png', design: 'direct',
+    id: 'Foo', title: 'Foo', kind: 'swiftui', draft: 'drafts/Foo.png', design: 'direct',
     states: DEFAULT_STATES, on: { swipe: 'same_as_back' },
   });
   assert.equal('apis' in s, false);
-  const t = newScreen({ id: 'B', title: '标题', kind: 'swiftui', draft: 'x.png' });
+  const t = newScreen({ id: 'B', title: '标题', kind: 'jlybase', draft: 'x.png' });
   assert.equal(t.title, '标题');
-  assert.equal(t.kind, 'swiftui');
+  assert.equal(t.kind, 'jlybase');
   assert.equal(t.draft, 'x.png');
 });
 

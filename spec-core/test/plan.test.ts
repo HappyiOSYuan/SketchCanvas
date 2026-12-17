@@ -33,6 +33,16 @@ function spec(): Spec {
   } as unknown as Spec;
 }
 
+test('附图与总览图写进计划', () => {
+  const s = spec();
+  s.module.overviews = ['drafts/overview/a.png'];
+  s.screens[0].attachments = ['drafts/notes/a-1.png', 'drafts/notes/a-2.png'];
+  const r = buildPlan(s, { specDir: '/pkg' });
+  assert.match(r.planMd, /总览图：\/pkg\/drafts\/overview\/a\.png（只作参考，以 spec 为准）/);
+  assert.match(r.screens.A, /附图：\/pkg\/drafts\/notes\/a-1\.png、\/pkg\/drafts\/notes\/a-2\.png（需求说明截图，按图里文字理解）/);
+  assert.doesNotMatch(r.screens.B, /附图/);
+});
+
 test('执行顺序：入口开始、按层、同层按 screens 顺序、不可达放最后', () => {
   const r = executionOrder(spec());
   assert.deepEqual(r.reachable, ['B', 'A', 'D', 'C']);
