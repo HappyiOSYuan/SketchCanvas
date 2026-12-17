@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { defaultRows, pdfImport, rowErrors } from '../lib/pdfImport';
+import { defaultRows, pdfImport, rowDir, rowErrors } from '../lib/pdfImport';
+import DirPicker from './DirPicker.vue';
 import type { PdfRow } from '../lib/pdfImport';
 import Icon from './Icon.vue';
 
@@ -17,6 +18,12 @@ const busy = ref(false);
 const failures = ref<string[]>([]);
 const canGo = computed(() => !busy.value && (newCount.value + curCount.value) > 0 && errs.value.every((e) => !e) && (newCount.value === 0 || repo.value.trim() !== ''));
 const preview = ref<number | null>(null);
+/** 正在给第几页选代码目录 */
+const picking = ref<number | null>(null);
+function pickDir(rel: string) {
+  if (picking.value !== null) rows.value[picking.value].dir = rel;
+  picking.value = null;
+}
 /** 前几次点确定时已经建成的包（有失败时留在弹窗里重试，这些不重复建） */
 const createdSoFar: { name: string; dir: string }[] = [];
 
@@ -34,7 +41,7 @@ async function go() {
     for (const [i, r] of rows.value.entries()) {
       if (r.target !== 'new') continue;
       const name = r.name.trim();
-      const res = await window.sa.createPackageWithPages({ repo: repo.value, name, prefix: r.prefix.trim(), dir: `Modules/${name}` }, [st.pages[i]]);
+      const res = await window.sa.createPackageWithPages({ repo: repo.value, name, prefix: r.prefix.trim(), dir: rowDir(r) }, [st.pages[i]]);
       if (res.ok) created.push({ name, dir: res.dir });
       else failures.value.push(`第 ${i + 1} 页「${name}」：${res.message}`);
     }
@@ -65,7 +72,7 @@ function onTarget(i: number, v: string) {
     <div class="modal pdf-import" role="dialog" aria-label="导入多页 PDF">
       <header>
         导入多页 PDF（{{ st.pages.length }} 页{{ st.total > st.pages.length ? `，共 ${st.total} 页只取前 ${st.pages.length} 页` : '' }}）
-        <small>每页是一张拼图。选哪几页要转，{{ st.currentName ? `导入当前的「${st.currentName}」，或` : '' }}各自新建一个需求包；新建的包打开时再切框。</small>
+        <small>每页是一张拼图。选哪几页要转，每个新包的模块名、类名前缀、代码目录各填各的；{{ st.currentName ? `导入当前的「${st.currentName}」，或` : '' }}各自新建一个需求包；新建的包打开时再切框。</small>
       </header>
       <div class="pi-list">
         <div v-for="(r, i) in rows" :key="i" class="pi-row" :class="{ off: r.target === 'skip' }">
@@ -79,6 +86,13 @@ function onTarget(i: number, v: string) {
             <template v-if="r.target === 'new'">
               <input v-model="r.name" class="input" placeholder="模块名，如 领料拆包" :aria-label="`第 ${i + 1} 页模块名`" />
               <input v-model="r.prefix" class="input mono" placeholder="类名前缀，如 Split" :aria-label="`第 ${i + 1} 页类名前缀`" />
+              <div class="pi-dir" :class="{ set: r.dir !== null }">
+                <span class="lbl">代码目录</span>
+                <span class="path" :title="rowDir(r)">{{ rowDir(r) }}</span>
+                <span v-if="r.dir === null" class="def">默认</span>
+                <button v-else class="btn sm" title="恢复默认 Modules/模块名" @click="r.dir = null">默认</button>
+                <button class="btn sm" :disabled="!repo.trim()" :title="repo.trim() ? '' : '先填下面的 trunk 根目录'" @click="picking = i">在目录树里选</button>
+              </div>
             </template>
             <span v-if="errs[i]" class="pi-err">{{ errs[i] }}</span>
           </div>
@@ -100,6 +114,7 @@ function onTarget(i: number, v: string) {
     </div>
     <div v-if="preview !== null" class="pi-preview" @click="preview = null"><img :src="urls[preview]" alt="" /></div>
   </div>
+  <DirPicker v-if="picking !== null" :repo="repo" :initial="rowDir(rows[picking])" @close="picking = null" @pick="pickDir" />
 </template>
 
 <style scoped>
@@ -112,6 +127,11 @@ function onTarget(i: number, v: string) {
 .pi-no { position: absolute; left: 4px; top: 4px; padding: 0 5px; font-size: 11px; color: #fff; background: rgba(27, 29, 33, 0.6); border-radius: 4px; }
 .pi-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .pi-fields select { grid-column: 1 / -1; }
+.pi-dir { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.pi-dir .lbl { flex: none; color: var(--text-secondary); }
+.pi-dir .path { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-dir .def { flex: none; font-size: 11px; color: var(--text-tertiary); }
+.pi-dir.set .path { color: var(--accent); }
 .pi-err { grid-column: 1 / -1; font-size: 11.5px; color: var(--err); }
 .pi-repo { display: flex; align-items: center; gap: 8px; margin: 10px 12px 0; }
 .pi-repo .lbl { flex: none; font-size: 12px; color: var(--text-secondary); }

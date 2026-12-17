@@ -2,7 +2,18 @@ import { reactive } from 'vue';
 
 /** 多页 PDF 导入弹窗：每页可以导入当前需求包、新建一个需求包，或跳过。 */
 export type PdfTarget = 'skip' | 'current' | 'new';
-export interface PdfRow { target: PdfTarget; name: string; prefix: string }
+export interface PdfRow {
+  target: PdfTarget;
+  name: string;
+  prefix: string;
+  /** 新页面代码目录（trunk 下的相对路径）；null = 默认 Modules/<模块名> */
+  dir: string | null;
+}
+
+/** 这一行实际用的代码目录 */
+export function rowDir(r: PdfRow): string {
+  return r.dir ?? `Modules/${r.name.trim() || '模块名'}`;
+}
 export interface PdfImportResult {
   /** 导入当前需求包的页（下标） */
   current: number[];
@@ -30,14 +41,15 @@ export function openPdfImport(opts: Omit<PdfImportState, 'resolve'>): Promise<Pd
 
 /** 默认怎么处理每页：画布里且当前包还没页面 → 第 1 页导入当前包，其余新建；其他情况全部新建。 */
 export function defaultRows(n: number, currentName: string | null, currentEmpty: boolean): PdfRow[] {
-  return Array.from({ length: n }, (_, i) => ({ target: currentName && currentEmpty && i === 0 ? 'current' : 'new', name: '', prefix: '' }));
+  return Array.from({ length: n }, (_, i) => ({ target: currentName && currentEmpty && i === 0 ? 'current' : 'new', name: '', prefix: '', dir: null }));
 }
 
 export const PREFIX_RE = /^[A-Za-z][A-Za-z0-9]*$/;
 
-/** 每行的问题（空串 = 没问题）：新建的要有模块名、前缀合法、模块名不重复。 */
+/** 每行的问题（空串 = 没问题）：新建的要有模块名、前缀合法，模块名、代码目录都不重复。 */
 export function rowErrors(rows: PdfRow[]): string[] {
   const names = rows.filter((r) => r.target === 'new').map((r) => r.name.trim());
+  const dirs = rows.filter((r) => r.target === 'new').map(rowDir);
   return rows.map((r) => {
     if (r.target !== 'new') return '';
     const n = r.name.trim();
@@ -46,6 +58,9 @@ export function rowErrors(rows: PdfRow[]): string[] {
     if (names.filter((x) => x === n).length > 1) return '模块名重复';
     if (!r.prefix.trim()) return '填类名前缀';
     if (!PREFIX_RE.test(r.prefix.trim())) return '前缀只能含字母和数字，以字母开头';
+    const d = rowDir(r);
+    if (!d.trim() || d.startsWith('/') || d.startsWith('~') || d.split(/[\\/]/).includes('..')) return '代码目录必须是 trunk 下的相对路径';
+    if (dirs.filter((x) => x === d).length > 1) return '代码目录和别的页重复';
     return '';
   });
 }
