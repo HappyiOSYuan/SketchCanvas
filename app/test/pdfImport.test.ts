@@ -2,7 +2,7 @@ import { mkdtempSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { defaultRows, rowErrors } from '../src/renderer/src/lib/pdfImport';
+import { defaultRows, rowDir, rowErrors } from '../src/renderer/src/lib/pdfImport';
 import { createPackageWithInbox, takeInbox } from '../src/main/create';
 
 describe('多页 PDF 导入', () => {
@@ -14,13 +14,21 @@ describe('多页 PDF 导入', () => {
 
   it('rowErrors：模块名必填、不重复、前缀合法；跳过和导入当前不检查', () => {
     expect(rowErrors([
-      { target: 'new', name: '', prefix: 'A' },
-      { target: 'new', name: '拆包', prefix: 'Split' },
-      { target: 'new', name: '拆包', prefix: 'Split2' },
-      { target: 'new', name: '标签', prefix: '9x' },
-      { target: 'skip', name: '', prefix: '' },
-      { target: 'current', name: '', prefix: '' },
+      { target: 'new', name: '', prefix: 'A', dir: null },
+      { target: 'new', name: '拆包', prefix: 'Split', dir: null },
+      { target: 'new', name: '拆包', prefix: 'Split2', dir: null },
+      { target: 'new', name: '标签', prefix: '9x', dir: null },
+      { target: 'skip', name: '', prefix: '', dir: null },
+      { target: 'current', name: '', prefix: '', dir: null },
     ])).toEqual(['填模块名', '模块名重复', '模块名重复', '前缀只能含字母和数字，以字母开头', '', '']);
+  });
+
+  it('每页的代码目录各自独立：默认 Modules/<模块名>，可改；不能重复、不能是绝对路径', () => {
+    const a = { target: 'new' as const, name: '拆包', prefix: 'Split', dir: null };
+    expect(rowDir(a)).toBe('Modules/拆包');
+    expect(rowErrors([a, { target: 'new', name: '标签', prefix: 'Label', dir: 'Modules/Warehouse/Label' }])).toEqual(['', '']);
+    expect(rowErrors([a, { target: 'new', name: '标签', prefix: 'Label', dir: 'Modules/拆包' }])).toEqual(['代码目录和别的页重复', '代码目录和别的页重复']);
+    expect(rowErrors([{ target: 'new', name: '标签', prefix: 'Label', dir: '/abs' }])).toEqual(['代码目录必须是 trunk 下的相对路径']);
   });
 
   it('建包时页面图放进 drafts/inbox，打开时按顺序取出并删掉', () => {
