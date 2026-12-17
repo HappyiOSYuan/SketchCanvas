@@ -40,6 +40,8 @@ describe('检查消息改写成大白话', () => {
     expect(plainMessage(f('S01', 'links[0]：trigger 必填', 'A'))).toBe('第 1 条连线要写触发（按钮名 / 行点击 / 失焦…）');
     expect(plainMessage(f('S01', 'links[1]（A）：push 必须写 to', 'A'))).toBe('第 2 条连线是 push，要选一个目标页');
     expect(plainMessage(f('S01', 'A：草稿图不存在：drafts/A.png', 'A'))).toContain('草稿图文件不见了');
+    expect(plainMessage(f('S01', 'A：附图不存在：drafts/notes/20261217-101500-1.png', 'A'))).toBe('这页的附图找不到了：20261217-101500-1.png');
+    expect(plainMessage(f('S01', '总览图不存在：drafts/overview/x.png'))).toBe('总览图找不到了');
     expect(plainMessage(f('S01', 'screens 必须是非空列表'))).toBe('还没有页面：粘贴或拖入草稿图来建页面');
   });
 

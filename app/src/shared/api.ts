@@ -87,6 +87,10 @@ export interface SaApi {
   chooseFile(title: string, extensions: string[]): Promise<string | null>;
   openPackage(dir: string): Promise<OpenResult>;
   createPackage(args: CreateArgs): Promise<CreateResult>;
+  /** 新建需求包，页面图（PNG）放进待导入目录 drafts/inbox/，并加进最近列表 */
+  createPackageWithPages(args: CreateArgs, pngs: Uint8Array[]): Promise<CreateResult>;
+  /** 取出需求包待导入目录里的页面图（取完即删）；没有返回 [] */
+  takeInbox(dir: string): Promise<Uint8Array[]>;
   listTrunkDirs(repo: string, rel: string): Promise<string[]>;
   /** specText 非空时同时写回 spec.yaml（画布里改过的内容） */
   save(dir: string, canvas: CanvasFile, specText: string | null): Promise<SaveResult>;
@@ -103,8 +107,14 @@ export interface SaApi {
   renameDraft(dir: string, from: string, to: string): Promise<boolean>;
   /** 剪贴板里的图（PNG 字节）；没有图返回 null */
   readClipboardImage(): Promise<Uint8Array | null>;
+  /** 剪贴板里要建成页面的图：PDF 每页一张（长边约 4800px，最多 20 页；total 是 PDF 总页数），普通图就一张；都没有返回 null */
+  readClipboardPages(): Promise<{ pages: Uint8Array[]; total: number; pdf: boolean } | null>;
+  /** 把 PDF（字节或文件路径）每页渲染成 PNG；不是 PDF / 工具不可用 / 读不了返回 null */
+  renderPdf(src: Uint8Array | string): Promise<{ pages: Uint8Array[]; total: number } | null>;
   /** 用 macOS Vision 识别草稿图（包内相对路径）的导航标题；识别不到 / 工具不可用返回 null */
   ocrNavTitle(dir: string, rel: string): Promise<string | null>;
+  /** 识别一张图（PNG 字节）里的全部文字行（x 为中心、top 为距顶比例，归一化）；工具不可用返回 null */
+  ocrLines(png: Uint8Array): Promise<{ text: string; x: number; top: number; h: number }[] | null>;
   recheck(dir: string): Promise<GateChecks | null>;
   revealInFinder(path: string): Promise<void>;
   openInEditor(path: string): Promise<void>;

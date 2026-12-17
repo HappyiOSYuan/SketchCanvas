@@ -21,6 +21,7 @@ description: >-
 - `SA=` 本仓库克隆目录，默认写法 `SA=${SKETCH_CANVAS_HOME:-$HOME/Documents/SketchCanvas}`
 - 就绪检查：`npx --prefix $SA/spec-core tsx $SA/spec-core/src/cli.ts <spec.yaml> --gate design|code|accept`
   三道门见 `$SA/docs/SPEC_FORMAT.md`「三道门」：画布只保证 design 门（页面、草稿、连线、接口、用户声明的分支）；code 门的缺口由本流程在停点 1 问用户；accept 门（测试挂载）在验收前补齐。
+- 看图：页面的 `attachments`（需求说明截图）和模块的 `overviews`（总览图，只作参考）也要看，图里的文字按需求理解。
 - 执行计划：`npx --prefix $SA/spec-core tsx $SA/spec-core/src/plan-cli.ts <spec.yaml>` → `<包>/plan/plan.md` + `plan/screens/<id>.md`
 
 ## 只在两处停

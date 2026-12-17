@@ -23,6 +23,19 @@ describe('打开 / 新建需求包', () => {
     expect(r.error.context.find((c) => c.hit)!.text).toContain('dir: a: b');
   });
 
+  it('attachments / overviews 原样读进来，保存往返不丢', async () => {
+    const { saveSpec } = await import('../src/main/saveSpec');
+    const d = tmp();
+    const text = 'version: 1\nmodule:\n  name: x\n  overviews:\n    - drafts/overview/a.png\nscreens:\n  - id: A\n    draft: drafts/A.png\n    attachments:\n      - drafts/notes/a-1.png\n';
+    writeFileSync(join(d, 'spec.yaml'), text);
+    const r = openPackage(d, true);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.data.spec.module.overviews).toEqual(['drafts/overview/a.png']);
+    expect(r.data.spec.screens[0].attachments).toEqual(['drafts/notes/a-1.png']);
+    expect(saveSpec(text, [{ path: ['screens', 0, 'draft'], value: 'drafts/B.png' }])).toBe(text.replace('A.png', 'B.png'));
+  });
+
   it('没有 spec.yaml：返回说明，不抛错', () => {
     const r = openPackage(tmp(), true);
     expect(r.ok).toBe(false);

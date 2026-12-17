@@ -5,8 +5,10 @@ import CanvasView from './views/CanvasView.vue';
 import ErrorView from './views/ErrorView.vue';
 import StartView from './views/StartView.vue';
 import SplashOverlay from './components/SplashOverlay.vue';
+import PdfImportDialog from './components/PdfImportDialog.vue';
+import { pdfImport } from './lib/pdfImport';
 import { parseSplash } from './lib/splash';
-import { canvasBus, goStart, onSpecChanged, openDir, params, recheck, redo, save, store, undo, windowTitle } from './store';
+import { canvasBus, goStart, saveBeforeLeave, onSpecChanged, openDir, params, recheck, redo, save, store, undo, windowTitle } from './store';
 
 const splash = ref(parseSplash(params, window.matchMedia('(prefers-reduced-motion: reduce)').matches));
 const start = ref<InstanceType<typeof StartView> | null>(null);
@@ -25,12 +27,12 @@ async function onMenu(a: MenuAction) {
   else if (a === 'zoom-in' || a === 'zoom-out' || a === 'zoom-fit' || a === 'zoom-reset' || a === 'toggle-todo' || a === 'open-apis' || a === 'open-flows' || a === 'copy-kickoff' || a === 'close-overlay') {
     if (store.view === 'canvas') canvasBus.run?.(a);
   }
-  else if (a === 'paste-image') { if (store.view === 'canvas') await canvasBus.pasteImage?.(); }
+  else if (a === 'paste-image') { if (store.view === 'canvas') await canvasBus.pasteImage?.(); else if (store.view !== 'error') await start.value?.pastePdf(); }
   else if (a === 'save-and-close') { if (await save()) await window.sa.closeNow(); }
-  else if (a === 'new') { goStart(); setTimeout(() => start.value?.focusName(), 50); }
+  else if (a === 'new') { if (!(await saveBeforeLeave())) return; goStart(); setTimeout(() => start.value?.focusName(), 50); }
   else if (a === 'open') {
     const p = await window.sa.chooseDirectory('选择含 spec.yaml 的需求包文件夹');
-    if (p) await openDir(p);
+    if (p && await saveBeforeLeave()) await openDir(p);
   }
 }
 
@@ -50,4 +52,5 @@ watch([() => store.dirty, windowTitle], ([d, t]) => { void window.sa.setDirty(d,
   <CanvasView v-if="store.view === 'canvas' && store.pkg" :key="store.seq" :pkg="store.pkg" />
   <ErrorView v-else-if="store.view === 'error' && store.error" :error="store.error" />
   <StartView v-else ref="start" />
+  <PdfImportDialog v-if="pdfImport.state" :key="pdfImport.state.pages.length + ':' + pdfImport.state.total" />
 </template>

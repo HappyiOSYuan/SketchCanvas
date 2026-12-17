@@ -8,12 +8,14 @@ import type { ApiDoc, ApiRef, CanvasFile, Finding, GateChecks, Link, PackageData
 import { decideExternal } from './lib/externalChange';
 import { parseS04, whenFor } from './lib/findings';
 import { inTrunkSpecs, kickoffCommand } from './lib/kickoff';
+import { PAGE_H, PAGE_W } from './lib/graph';
 import { History } from './lib/history';
 import { applyOcrTitle } from './lib/ocrTitle';
 import type { FileMove, Positions, Snap } from './lib/history';
 import { summarizeReadiness } from './lib/readiness';
+import { gridOf, readingOrder } from './lib/splitSheet';
 import {
-  ID_RE, addLinkPatches, addScreenPatches, appendTo, confirmAllPatches, delPath, removeIndices, removeLinkPatches, removeScreenInfo, removeScreenPatches,
+  ID_RE, addAttachmentPatches, addLinkPatches, addOverviewPatches, removeAttachmentPatches, addScreenPatches, appendTo, confirmAllPatches, delPath, removeIndices, removeLinkPatches, removeScreenInfo, removeScreenPatches,
   renameScreenPatches, replaceLinkPatches, screenDel, screenIndex, screenSet, setPath, uniqueId,
 } from './lib/specEdit';
 import type { YamlPath } from '../../main/saveSpec';
@@ -183,6 +185,17 @@ export async function openDir(dir: string): Promise<boolean> {
   store.error = r.error;
   store.view = 'error';
   return false;
+}
+
+/** 离开当前需求包前：有改动先保存；保存失败返回 false（留在原地，错误已显示）。 */
+export async function saveBeforeLeave(): Promise<boolean> {
+  if (store.view !== 'canvas' || !store.pkg || !store.dirty || store.pkg.readOnly) return true;
+  return save();
+}
+
+/** 回开始页（打开其他需求包 / 新建）：有改动先保存 */
+export async function leaveToStart(): Promise<void> {
+  if (await saveBeforeLeave()) goStart();
 }
 
 export function goStart() {
@@ -489,7 +502,7 @@ export async function createPageFromImage(png: Uint8Array, at: Pt): Promise<stri
     flash('草稿图写不进 drafts/，没有新建页面');
     return null;
   }
-  const s = newScreen({ id, kind: 'form', draft: rel });
+  const s = newScreen({ id, kind: 'swiftui', draft: rel });
   delete (s as { title?: string }).title; // 导航标题缺省 = 模块名
   const ok = commit(`新建页面 ${id}`, addScreenPatches(store.spec, s), { positions: { [id]: { x: Math.round(at.x), y: Math.round(at.y) } } });
   if (!ok) return null;
@@ -501,6 +514,122 @@ export async function createPageFromImage(png: Uint8Array, at: Pt): Promise<stri
   store.ui.popover = null;
   void autoTitle(id, rel);
   return id;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+/** 本地时间 yyyyMMdd-HHmmss：一次拆图 / 一次粘贴附图共用一个，用来给图片文件命名。 */
+export function timeStamp(d = new Date()): string {
+  return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
+}
+
+export interface SheetPart { kind: 'page' | 'note'; x: number; y: number; w: number; h: number; attachTo: number | null; png: Uint8Array }
+export interface SheetInput {
+  /** 原图字节；null = 不存总览图 */
+  overview: Uint8Array | null;
+  parts: SheetPart[];
+  /** 画布空时，新页面的网格以它为中心（画布坐标） */
+  center: Pt;
+}
+
+/**
+ * 拆图确认：每个页面框存成草稿图建一页，说明框存成附图挂到所挂页面的 attachments，原图（可选）存成总览图。
+ * 文件先全部写完再 commit（一步撤销）；任何一个文件写失败就不 commit。返回新页面 id（按阅读顺序），失败 null。
+ */
+export async function createPagesFromSheet(input: SheetInput): Promise<string[] | null> {
+  const pkg = store.pkg;
+  if (!pkg) return null;
+  const order = readingOrder(input.parts);
+  const parts = order.map((i) => input.parts[i]);
+  const remap = new Map(order.map((oldIdx, newIdx) => [oldIdx, newIdx]));
+  const pageIdx = parts.flatMap((p, i) => (p.kind === 'page' ? [i] : []));
+  if (!pageIdx.length) { flash('没有页面框，没有新建'); return null; }
+
+  const stamp = timeStamp();
+  const used = [...screenIds.value];
+  const ids = new Map<number, string>();
+  for (const i of pageIdx) { const id = uniqueId(used, 'Page'); used.push(id); ids.set(i, id); }
+
+  const attach = new Map<string, string[]>();
+  let noteN = 0;
+  let skipped = 0;
+  const writes: { rel: string; png: Uint8Array }[] = [];
+  for (const i of pageIdx) writes.push({ rel: draftRelOf(ids.get(i)!), png: parts[i].png });
+  parts.forEach((p, i) => {
+    if (p.kind !== 'note') return;
+    const to = p.attachTo === null ? undefined : remap.get(p.attachTo);
+    const pid = to === undefined ? undefined : ids.get(to);
+    if (!pid) { skipped++; return; }
+    const rel = `drafts/notes/${stamp}-${++noteN}.png`;
+    writes.push({ rel, png: p.png });
+    attach.set(pid, [...(attach.get(pid) ?? []), rel]);
+  });
+  const overviewRel = input.overview ? `drafts/overview/${stamp}.png` : null;
+  if (overviewRel && input.overview) writes.push({ rel: overviewRel, png: input.overview });
+  for (const w of writes) {
+    if (!(await window.sa.writeDraft(pkg.dir, w.rel, w.png))) { flash(`图片写不进 ${w.rel}，没有新建页面`); return null; }
+  }
+
+  // 摆放：中心 y 聚成行、中心 x 聚成列（说明框也参与，上排子页才留在原来那一列）；只留有页面的行 / 列
+  const g = gridOf(parts);
+  const rankOf = (vals: number[]) => new Map([...new Set(vals)].sort((a, b) => a - b).map((v, k) => [v, k]));
+  const rowRank = rankOf(pageIdx.map((i) => g[i].row));
+  const colRank = rankOf(pageIdx.map((i) => g[i].col));
+  const GAP_X = 160;
+  const GAP_Y = 120;
+  const existing = screenIds.value.flatMap((id) => (store.positions[id] ? [store.positions[id]] : []));
+  const nCols = colRank.size;
+  const nRows = rowRank.size;
+  const anchor = existing.length
+    ? { x: Math.max(...existing.map((p) => p.x)) + PAGE_W + GAP_X, y: Math.min(...existing.map((p) => p.y)) }
+    : { x: input.center.x - (nCols * PAGE_W + (nCols - 1) * GAP_X) / 2, y: input.center.y - (nRows * PAGE_H + (nRows - 1) * GAP_Y) / 2 };
+  const positions: Record<string, Pt> = {};
+  const newIds: string[] = [];
+  const patches: SpecPatch[] = [];
+  const cur = store.spec.screens;
+  const base = Array.isArray(cur) ? cur.length : 0;
+  if (!Array.isArray(cur)) patches.push({ path: ['screens'], value: [] });
+  pageIdx.forEach((i, k) => {
+    const id = ids.get(i)!;
+    const s = newScreen({ id, kind: 'swiftui', draft: draftRelOf(id) });
+    delete (s as { title?: string }).title;
+    const att = attach.get(id);
+    if (att) (s as { attachments?: string[] }).attachments = att;
+    patches.push({ path: ['screens', base + k], value: s });
+    positions[id] = {
+      x: Math.round(anchor.x + colRank.get(g[i].col)! * (PAGE_W + GAP_X)),
+      y: Math.round(anchor.y + rowRank.get(g[i].row)! * (PAGE_H + GAP_Y)),
+    };
+    newIds.push(id);
+  });
+  if (overviewRel) patches.push(...addOverviewPatches(store.spec, overviewRel));
+  if (!commit(`拆图新建 ${newIds.length} 个页面`, patches, { positions })) return null;
+
+  store.kindDefault = [...store.kindDefault, ...newIds];
+  store.draftMissing = store.draftMissing.filter((x) => !newIds.includes(x));
+  store.ui.selectedNode = newIds[0];
+  store.ui.renamingId = null;
+  store.ui.sheetId = null;
+  store.ui.popover = null;
+  for (const id of newIds) void autoTitle(id, draftRelOf(id));
+  if (skipped) flash(`有 ${skipped} 段说明没有挂到任何页面，已跳过`);
+  return newIds;
+}
+
+/** 给页面加一张附图（图片字节存进 drafts/notes/，路径追加到 attachments）。 */
+export async function addAttachment(id: string, png: Uint8Array): Promise<boolean> {
+  const pkg = store.pkg;
+  if (!pkg || !screenById(id)) return false;
+  const taken = new Set(screens.value.flatMap((s) => (Array.isArray(s.attachments) ? s.attachments : [])));
+  const stamp = timeStamp();
+  let n = 1;
+  while (taken.has(`drafts/notes/${stamp}-${n}.png`)) n++;
+  const rel = `drafts/notes/${stamp}-${n}.png`;
+  if (!(await window.sa.writeDraft(pkg.dir, rel, png))) { flash('附图写不进 drafts/'); return false; }
+  return commit(`${id} 添加附图`, addAttachmentPatches(store.spec, id, rel));
+}
+/** 去掉第 ai 张附图：只改 spec，文件留在 drafts/ 里。 */
+export function removeAttachment(id: string, ai: number) {
+  commit(`${id} 去掉附图`, removeAttachmentPatches(store.spec, id, ai));
 }
 
 /** 后台识别草稿图里的导航标题：title 为空就写入（单独一步「识别导航标题」，可撤销），已填且不同就记成提示。 */

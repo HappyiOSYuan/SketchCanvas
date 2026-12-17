@@ -8,7 +8,7 @@ import { saveSpec } from '../src/main/saveSpec';
 import type { SpecPatch } from '../src/main/saveSpec';
 import type { Spec } from '../src/shared/api';
 import {
-  addApiPatches, addLinkPatches, addScreenPatches, appendTo, cleanLink, confirmAllPatches, removeApiPatches, removeIndices, removeLinkPatches,
+  addApiPatches, addAttachmentPatches, addLinkPatches, addOverviewPatches, removeAttachmentPatches, addScreenPatches, appendTo, cleanLink, confirmAllPatches, removeApiPatches, removeIndices, removeLinkPatches,
   removeScreenInfo, removeScreenPatches, renameScreenPatches, replaceLinkPatches, screenSet, setPath, uniqueId,
 } from '../src/renderer/src/lib/specEdit';
 
@@ -178,5 +178,39 @@ describe('接口与 branches 写出的 YAML 形状', () => {
     t = run(t, screenSet(P(t), 'A', ['apis', 0, 'ignore'], [{ value: 'BF39', reason: '' }]));
     t = run(t, screenSet(P(t), 'A', ['apis', 0, 'ignore', 0, 'reason'], '只能从 MixingList 点进（用户 2026-12-11）'));
     expect((P(t).screens[0].apis as { ignore: unknown[] }[])[0].ignore).toEqual([{ value: 'BF39', reason: '只能从 MixingList 点进（用户 2026-12-11）' }]);
+  });
+});
+
+describe('附图与总览图写回', () => {
+  const base = buildSkeleton({ repo: '/x/trunk', name: '便签', prefix: 'MP', dir: 'Modules/便签' });
+  const withPages = () => {
+    let t = base;
+    for (const id of ['A', 'B']) {
+      const s = newScreen({ id });
+      delete (s as { title?: string }).title;
+      t = run(t, addScreenPatches(P(t), s));
+    }
+    return t;
+  };
+  it('附图：追加、再追加、删到空（键一起删），其它页和注释不受影响', () => {
+    let t = withPages();
+    t = run(t, addAttachmentPatches(P(t), 'A', 'drafts/notes/20261217-101500-1.png'));
+    t = run(t, addAttachmentPatches(P(t), 'A', 'drafts/notes/20261217-101500-2.png'));
+    expect(P(t).screens[0].attachments).toEqual(['drafts/notes/20261217-101500-1.png', 'drafts/notes/20261217-101500-2.png']);
+    expect(P(t).screens[1].attachments).toBeUndefined();
+    expect(parse(t).screens[0].id).toBe('A');
+    t = run(t, removeAttachmentPatches(P(t), 'A', 0));
+    expect(P(t).screens[0].attachments).toEqual(['drafts/notes/20261217-101500-2.png']);
+    t = run(t, removeAttachmentPatches(P(t), 'A', 0));
+    expect('attachments' in P(t).screens[0]).toBe(false);
+    expect(removeAttachmentPatches(P(t), 'A', 0)).toEqual([]);
+  });
+  it('总览图：module.overviews 追加，module 其它字段原样', () => {
+    let t = withPages();
+    const before = P(t).module;
+    t = run(t, addOverviewPatches(P(t), 'drafts/overview/20261217-101500.png'));
+    t = run(t, addOverviewPatches(P(t), 'drafts/overview/20261217-111500.png'));
+    expect(P(t).module.overviews).toEqual(['drafts/overview/20261217-101500.png', 'drafts/overview/20261217-111500.png']);
+    expect({ ...P(t).module, overviews: undefined }).toEqual({ ...before, overviews: undefined });
   });
 });

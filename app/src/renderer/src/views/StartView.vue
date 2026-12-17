@@ -4,6 +4,7 @@ import type { RecentEntry } from '../../../shared/api';
 import DirPicker from '../components/DirPicker.vue';
 import Icon from '../components/Icon.vue';
 import { openDir, store } from '../store';
+import { openPdfImport } from '../lib/pdfImport';
 
 const home = ref('');
 const repo = ref(localStorage.getItem('sa.trunk') ?? '');
@@ -35,7 +36,35 @@ onMounted(async () => {
   focusName();
 });
 function focusName() { document.getElementById('sa-name')?.focus(); }
-defineExpose({ focusName, chooseOpen });
+defineExpose({ focusName, chooseOpen, pastePdf });
+
+// ---------- 从多页 PDF 新建（每页一个需求包） ----------
+const pdfMsg = ref('');
+async function importPdf(r: { pages: Uint8Array[]; total: number } | null) {
+  pdfMsg.value = '';
+  if (!r || !r.pages.length) { pdfMsg.value = 'PDF 读不出来（加密的 PDF 先解除密码）'; return; }
+  const res = await openPdfImport({ pages: r.pages, total: r.total, currentName: null, currentEmpty: false });
+  if (!res || !res.created.length) return;
+  recent.value = await window.sa.recentList();
+  // 只建了一个：直接打开切框；多个：在「最近打开」里逐个打开，打开时切框
+  if (res.created.length === 1) await openDir(res.created[0].dir);
+  else pdfMsg.value = `新建了 ${res.created.length} 个需求包：${res.created.map((c) => c.name).join('、')}。在下面「最近打开」里逐个打开，打开时切框`;
+}
+async function choosePdf() {
+  const p = await window.sa.chooseFile('选择 PDF（WPS / Excel 导出，每页一个 sheet）', ['pdf']);
+  if (p) await importPdf(await window.sa.renderPdf(p));
+}
+async function pastePdf() {
+  const r = await window.sa.readClipboardPages();
+  // 开始页只接 PDF：普通图片要先打开一个需求包再贴
+  if (!r || !r.pdf) { pdfMsg.value = '开始页只能粘贴 PDF；图片请先新建或打开需求包再贴'; return; }
+  await importPdf(r);
+}
+async function onDrop(e: DragEvent) {
+  const f = [...(e.dataTransfer?.files ?? [])].find((x) => x.type === 'application/pdf' || /\.pdf$/i.test(x.name));
+  if (!f) { pdfMsg.value = '开始页只接 PDF；图片请先新建或打开需求包再拖'; return; }
+  await importPdf(await window.sa.renderPdf(new Uint8Array(await f.arrayBuffer())));
+}
 
 function saveRepo() { localStorage.setItem('sa.trunk', repo.value); }
 async function chooseRepo() {
@@ -69,7 +98,7 @@ function when(t: number): string {
 
 <template>
   <div class="dotted" style="position: absolute; inset: 0" />
-  <div class="start"><div class="start-inner">
+  <div class="start" @dragover.prevent @drop.prevent="onDrop"><div class="start-inner">
     <section class="card new-card">
       <h2><span class="t"><Icon name="folder-plus" />新建需求包</span><span class="badge">写入 trunk/ModuleDocs/Specs</span></h2>
       <div class="fld">
@@ -115,6 +144,11 @@ function when(t: number): string {
         <div><b>打开任意含 spec.yaml 的文件夹</b><span>不限于 trunk/ModuleDocs/Specs/</span></div>
         <button class="btn" @click="chooseOpen"><Icon name="folder-open" />选择文件夹</button>
       </div>
+      <div class="drop-box">
+        <div><b>从 PDF 新建</b><span>WPS / Excel 导出的多页 PDF，每页一个 sheet；选哪几页、各建一个需求包。也可以直接拖进来</span></div>
+        <button class="btn" @click="choosePdf"><Icon name="file-text" />选择 PDF</button>
+      </div>
+      <div v-if="pdfMsg" class="err-text" style="margin: -8px 0 14px">{{ pdfMsg }}</div>
       <div v-if="store.openError" class="err-text" style="margin: -8px 0 14px">{{ store.openError }}</div>
       <div class="recent-h"><span class="l"><Icon name="clock" />最近打开</span><span class="r">{{ recent.length }} 个需求包</span></div>
       <div v-if="!recent.length" class="empty-recent">还没有打开过需求包</div>

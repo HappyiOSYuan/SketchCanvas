@@ -1,6 +1,6 @@
 import type { Screen } from './types.js';
 
-export type Kind = 'swiftui' | 'form';
+export type Kind = 'swiftui' | 'form' | 'jlybase';
 
 /** trunk 现有约定的默认状态文案（原文照用）。默认值不是用户确认过的内容，就绪检查会出 info 提醒。 */
 export const DEFAULT_STATES: Record<'loading' | 'empty' | 'error', string> = {
@@ -16,7 +16,7 @@ export function newScreen(input: { id: string; title?: string; kind?: Kind; draf
   const screen: Screen = {
     id: input.id,
     title: input.title ?? input.id,
-    kind: input.kind ?? 'form',
+    kind: input.kind ?? 'swiftui',
     draft: input.draft ?? `drafts/${input.id}.png`,
     design: 'direct',
   };

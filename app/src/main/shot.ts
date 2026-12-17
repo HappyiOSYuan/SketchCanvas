@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { app } from 'electron';
+import { app, nativeImage } from 'electron';
 import type { BrowserWindow } from 'electron';
 import { createPackage } from './create';
 import { openPackage } from './project';
@@ -72,6 +72,10 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
   const w11a = build11a(bundles, example);
   const w11b = build11b(bundles, example);
   const w12 = build12(bundles, example);
+  const w13a = copy('demo-13a');
+  const w13b = copy('demo-13b');
+  const w13c = copy('demo-13c');
+  const openSplit = `return await window.__sa.openSplit('${sheetBase64(example)}')`;
 
   const shots: Shot[] = [
     ...[500, 850, 1450].map((at, i) => ({ file: `app-shot-00-splash-${'abc'[i]}.png`, w: 1440, h: 900, query: { splashAt: String(at) } }) satisfies Shot),
@@ -98,6 +102,9 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
     },
     { file: 'app-shot-11b.png', w: 1440, h: 900, open: w11b },
     { file: 'app-shot-12-close-cards.png', w: 1440, h: 900, open: w12 },
+    { file: 'app-shot-13a-split.png', w: 1440, h: 900, open: w13a, steps: [openSplit] },
+    { file: 'app-shot-13b-split-done.png', w: 1440, h: 900, open: w13b, steps: [openSplit, 'await window.__sa.confirmSplit()', 'await window.__sa.fit()'] },
+    { file: 'app-shot-13c-attachments.png', w: 1440, h: 900, open: w13c, steps: [openSplit, 'await window.__sa.confirmSplit()', 'return `浮卡：${window.__sa.openFirstAttached()}`'] },
   ];
 
   // SA_SPLASH_FRAMES=1：只导出开场动画逐帧（每 40ms 一帧），用来合成 README 里的动图
@@ -135,6 +142,58 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
     process.stdout.write(`${ready ? '' : '(未等到 ready) '}${out}\n`);
     win.destroy();
   }
+}
+
+/** 拆图验收用的输入图（base64 PNG）：环境变量 SA_SHEET（PNG 路径）有值就用它，否则合成一张。 */
+function sheetBase64(example: string): string {
+  const env = process.env['SA_SHEET'];
+  if (env && existsSync(env)) return readFileSync(env).toString('base64');
+  return synthSheet(example);
+}
+
+/** 合成拼图：2 行 3 列，下排 demo 的 3 张草稿（缩小，加蓝色顶栏和黑框），上排前两列是画了几行字的白框（说明）。 */
+function synthSheet(example: string): string {
+  const imgs = ['NoteList', 'NoteDetail', 'NoteEdit'].map((n) => nativeImage.createFromPath(join(example, 'drafts', `${n}.png`)));
+  const CW = 240;
+  const CH = 426;
+  const GX = 40;
+  const GY = 34;
+  const M = 12;
+  const W = M * 2 + 3 * CW + 2 * GX;
+  const H = M * 2 + 2 * CH + GY;
+  const buf = Buffer.alloc(W * H * 4, 255);
+  const put = (x: number, y: number, r: number, g: number, b: number) => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const i = (y * W + x) * 4;
+    buf[i] = b; buf[i + 1] = g; buf[i + 2] = r; buf[i + 3] = 255; // BGRA
+  };
+  const fill = (x: number, y: number, w: number, h: number, c: [number, number, number]) => {
+    for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) put(i, j, c[0], c[1], c[2]);
+  };
+  const frame = (x: number, y: number) => {
+    fill(x, y, CW, 2, [0, 0, 0]); fill(x, y + CH - 2, CW, 2, [0, 0, 0]);
+    fill(x, y, 2, CH, [0, 0, 0]); fill(x + CW - 2, y, 2, CH, [0, 0, 0]);
+  };
+  const cell = (c: number, r: number) => ({ x: M + c * (CW + GX), y: M + r * (CH + GY) });
+  // 下排：三张草稿缩小贴进来 + 蓝色顶栏
+  imgs.forEach((img, c) => {
+    const { x, y } = cell(c, 1);
+    const small = img.resize({ width: CW - 4, height: CH - 4, quality: 'good' }).toBitmap();
+    const sw = CW - 4;
+    for (let j = 0; j < CH - 4; j++) for (let i = 0; i < sw; i++) {
+      const k = (j * sw + i) * 4;
+      put(x + 2 + i, y + 2 + j, small[k + 2], small[k + 1], small[k]);
+    }
+    fill(x + 2, y + 2, CW - 4, 34, [0, 102, 204]);
+    frame(x, y);
+  });
+  // 上排：两块「说明」白框，几行字（用粗线条表示）
+  for (let c = 0; c < 2; c++) {
+    const { x, y } = cell(c, 0);
+    frame(x, y);
+    for (let j = y + 16, n = 0; j + 8 < y + CH - 10; j += 22, n++) fill(x + 14, j, CW - 28 - ((n * 37) % 60), 8, [40, 40, 40]);
+  }
+  return nativeImage.createFromBitmap(buf, { width: W, height: H }).toPNG().toString('base64');
 }
 
 /** 去掉每页的 apis 块（模拟「还没选接口」的新包，设计门有待办）。 */

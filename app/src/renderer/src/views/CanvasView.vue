@@ -15,16 +15,21 @@ import Icon from '../components/Icon.vue';
 import LinkEdge from '../components/LinkEdge.vue';
 import LinkPopover from '../components/LinkPopover.vue';
 import PageNode from '../components/PageNode.vue';
+import ImageViewer from '../components/ImageViewer.vue';
 import PageSheet from '../components/PageSheet.vue';
+import SplitOverlay from '../components/SplitOverlay.vue';
 import TodoPanel from '../components/TodoPanel.vue';
 import TopIslands from '../components/TopIslands.vue';
 import { PAGE_H, PAGE_W, buildEdges, buildGraph, flowBoxes, rectsOverlap } from '../lib/graph';
 import type { EdgeData } from '../lib/graph';
-import { fileToPng } from '../lib/image';
+import { bitmapFrom, cropPng, decodeSheet, fileToPng } from '../lib/image';
+import { inpaint, splitSheet } from '../lib/splitSheet';
+import { openPdfImport } from '../lib/pdfImport';
+import type { SheetBox } from '../lib/splitSheet';
 import { inTrunkSpecs } from '../lib/kickoff';
 import {
-  canvasBus, closeOverlays, copyKickoff, createPageFromImage, deleteLink, deleteScreen, flash, flushChecks, focusFinding, markMoved, openPopover, openSheet, params, readiness,
-  recheck, redo, renameScreen, requestReveal, save, saveCopyAs, store, undo,
+  canvasBus, closeOverlays, copyKickoff, createPageFromImage, createPagesFromSheet, deleteLink, deleteScreen, flash, flushChecks, focusFinding, markMoved, openPopover, openSheet, params, readiness,
+  leaveToStart, recheck, redo, renameScreen, requestReveal, save, saveCopyAs, screenIds, store, undo,
 } from '../store';
 import type { MenuAction } from '../../../shared/api';
 
@@ -238,20 +243,109 @@ function centerSpot() {
   const c = screenToFlowCoordinate({ x: (sr.x0 + sr.x1) / 2, y: (sr.y0 + sr.y1) / 2 });
   return freeSpot({ x: c.x - PAGE_W / 2, y: c.y - PAGE_H / 2 });
 }
+function centerPoint() {
+  const sr = safeRect();
+  return screenToFlowCoordinate({ x: (sr.x0 + sr.x1) / 2, y: (sr.y0 + sr.y1) / 2 });
+}
+
+// 粘贴 / 拖入的每张图先过自动切框：切出 ≥ 2 块就打开拆图浮层，否则照旧建一页。
+interface SplitState { url: string; w: number; h: number; boxes: SheetBox[]; png: Uint8Array; bitmap: ImageBitmap; clean: ImageBitmap; spot: () => { x: number; y: number }; finish: () => void }
+const split = ref<SplitState | null>(null);
+const splitView = ref<InstanceType<typeof SplitOverlay> | null>(null);
+let splitDone: Promise<void> = Promise.resolve();
+
+const toDataUrl = (png: Uint8Array) => new Promise<string>((resolve, reject) => {
+  const fr = new FileReader();
+  fr.onload = () => resolve(String(fr.result));
+  fr.onerror = () => reject(fr.error);
+  fr.readAsDataURL(new Blob([png as BlobPart], { type: 'image/png' }));
+});
+
+/** 处理一张图；开了拆图浮层时，等用户处理完（确认 / 整张当一页 / 取消）才返回。 */
+async function importImage(png: Uint8Array, spot: () => { x: number; y: number }): Promise<void> {
+  let sheet: Awaited<ReturnType<typeof decodeSheet>> | null = null;
+  try { sheet = await decodeSheet(png); } catch { sheet = null; }
+  const res = sheet ? splitSheet(sheet) : null;
+  const boxes = res?.boxes ?? [];
+  if (!sheet || boxes.length < 2) { sheet?.bitmap.close(); await createPageFromImage(png, spot()); return; }
+  // 页面之间的连线（箭头、虚线）擦掉并按周围补色，裁出来的页面图里不带线；整张存档仍用原图
+  let clean = sheet.bitmap;
+  if (res?.connectors) { try { clean = await bitmapFrom(inpaint(sheet, res.connectors, res.bg), sheet.width, sheet.height); } catch { clean = sheet.bitmap; } }
+  const url = await toDataUrl(png);
+  splitDone = new Promise<void>((resolve) => {
+    split.value = { url, w: sheet!.width, h: sheet!.height, boxes, png, bitmap: sheet!.bitmap, clean, spot, finish: () => { sheet!.bitmap.close(); if (clean !== sheet!.bitmap) clean.close(); split.value = null; resolve(); } };
+  });
+  await splitDone;
+}
+async function onSplitConfirm(boxes: SheetBox[], saveOverview: boolean) {
+  const st = split.value;
+  if (!st) return;
+  try {
+    const parts = await Promise.all(boxes.map(async (b) => ({ kind: b.kind, x: b.x, y: b.y, w: b.w, h: b.h, attachTo: b.attachTo ?? null, png: await cropPng(st.clean, b) })));
+    const c = centerPoint();
+    const ids = await createPagesFromSheet({ overview: saveOverview ? st.png : null, parts, center: { x: c.x, y: c.y } });
+    if (ids) { await nextTick(); await new Promise((r) => setTimeout(r, 150)); void fit(); }
+  } catch { flash('这张图裁不出来'); }
+  st.finish();
+}
+async function onSplitWhole() {
+  const st = split.value;
+  if (!st) return;
+  st.finish();
+  await createPageFromImage(st.png, st.spot());
+}
+/** 拆图浮层的文字识别兜底：裁出这块图交给主进程 Vision，返回识别出的行（不可用返回 null）。 */
+async function recognizeBox(b: SheetBox) {
+  const st = split.value;
+  if (!st) return null;
+  return window.sa.ocrLines(await cropPng(st.clean, b));
+}
+const onSplitCancel = () => split.value?.finish();
+
+const isPdfFile = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+const PDF_FAIL = 'PDF 读不出来（加密的 PDF 先解除密码）';
+/** PDF 超过上限只渲染前面几页：告诉用户 */
+function noteTruncated(r: { pages: Uint8Array[]; total: number }) {
+  if (r.total > r.pages.length) flash(`PDF 共 ${r.total} 页，只导入前 ${r.pages.length} 页`);
+}
+
+/** 多页 PDF：弹窗选每页导入当前包 / 新建需求包 / 跳过 */
+async function importPdfPages(r: { pages: Uint8Array[]; total: number }, spot: (n: number) => () => { x: number; y: number }) {
+  const res = await openPdfImport({ pages: r.pages, total: r.total, currentName: store.spec.module?.name ?? '当前需求包', currentEmpty: screenIds.value.length === 0 });
+  if (!res) return;
+  let n = 0;
+  for (const i of res.current) await importImage(r.pages[i], spot(n++));
+  if (res.created.length) flash(`新建了 ${res.created.length} 个需求包：${res.created.map((c) => c.name).join('、')}。在开始页「最近」里打开，打开时切框`);
+}
+
 async function pasteImage() {
-  const png = await window.sa.readClipboardImage();
-  if (!png) { flash('剪贴板里没有图片'); return; }
-  await createPageFromImage(png, centerSpot());
+  const r = await window.sa.readClipboardPages();
+  if (!r) { flash('剪贴板里没有图片或 PDF'); return; }
+  if (!r.pages.length) { flash(PDF_FAIL); return; }
+  if (r.pages.length > 1) { await importPdfPages(r, () => centerSpot); return; }
+  noteTruncated(r);
+  for (const png of r.pages) await importImage(png, centerSpot);
 }
 async function onDrop(e: DragEvent) {
-  const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+  const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/') || isPdfFile(f));
   if (!files.length) return;
   let i = 0;
+  const spotAt = (n: number) => () => {
+    const c = screenToFlowCoordinate({ x: e.clientX + n * 30, y: e.clientY + n * 30 });
+    return freeSpot({ x: c.x - PAGE_W / 2, y: c.y - PAGE_H / 2 });
+  };
   for (const f of files) {
+    if (isPdfFile(f)) {
+      // PDF：每页高清渲染成图（长边约 4800px），逐页走拆图
+      const r = await window.sa.renderPdf(new Uint8Array(await f.arrayBuffer()));
+      if (!r || !r.pages.length) { flash(PDF_FAIL); continue; }
+      if (r.pages.length > 1) { await importPdfPages(r, (n) => spotAt(i + n)); i++; continue; }
+      noteTruncated(r);
+      for (const png of r.pages) await importImage(png, spotAt(i++));
+      continue;
+    }
     try {
-      const png = await fileToPng(f);
-      const c = screenToFlowCoordinate({ x: e.clientX + i * 30, y: e.clientY + i * 30 });
-      await createPageFromImage(png, freeSpot({ x: c.x - PAGE_W / 2, y: c.y - PAGE_H / 2 }));
+      await importImage(await fileToPng(f), spotAt(i));
     } catch { flash('这张图读不出来'); }
     i++;
   }
@@ -299,7 +393,7 @@ function runAction(a: MenuAction) {
 
 function onKey(e: KeyboardEvent) {
   const editing = isEditing(e.target);
-  if (store.conflict) return;
+  if (store.conflict || split.value || overviewOpen.value) return;
   if (e.key === 'Escape') {
     if (editing) { (e.target as HTMLElement).blur(); return; }
     closeOverlays();
@@ -341,7 +435,19 @@ onMounted(() => {
   canvasBus.pasteImage = pasteImage;
   canvasBus.run = runAction;
   if (params.get('shot') === '1') installShotHooks();
+  void takeInbox();
 });
+
+/** 从多页 PDF 新建的包：第一次打开时把待导入的页面图逐张走拆图 */
+async function takeInbox() {
+  const dir = store.pkg?.dir;
+  if (!dir) return;
+  const pngs = await window.sa.takeInbox(dir);
+  if (!pngs.length) return;
+  await nextTick();
+  await new Promise((r) => setTimeout(r, 200));
+  for (const png of pngs) await importImage(png, centerSpot);
+}
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
   window.removeEventListener('resize', onResize);
@@ -359,6 +465,24 @@ function installShotHooks() {
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       return createPageFromImage(bytes, centerSpot());
+    },
+    /** 拆图：打开浮层（不等用户处理完），返回自动切出的框 */
+    async openSplit(b64: string): Promise<string> {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      void importImage(bytes, centerSpot);
+      for (let i = 0; i < 100 && !split.value; i++) await new Promise((r) => setTimeout(r, 50));
+      await nextTick();
+      const bs = split.value?.boxes ?? [];
+      await splitView.value?.ocrDone();
+      await nextTick();
+      return `拆图框 ${bs.length} 个（像素规则）：${bs.map((b, k) => `#${k + 1} ${b.kind}${b.kind === 'note' ? `→${(b.attachTo ?? -1) + 1}` : ''} (${b.x},${b.y},${b.w},${b.h})`).join('；')}\n最终（含 OCR 改判）：${splitView.value?.summary() ?? ''}`;
+    },
+    async confirmSplit() {
+      splitView.value?.confirm();
+      await splitDone;
+      await new Promise((r) => setTimeout(r, 400));
     },
     finishRename() {
       const id = store.ui.renamingId;
@@ -382,6 +506,13 @@ function installShotHooks() {
       requestReveal([from, ...(to ? [to] : [])], true);
     },
     openTodo() { store.ui.todoOpen = true; },
+    openOverview() { overviewOpen.value = true; },
+    /** 打开第一个带附图的页面的浮卡，返回它的 id */
+    openFirstAttached() {
+      const s = (store.spec.screens ?? []).find((x) => Array.isArray(x.attachments) && x.attachments.length);
+      if (s) { openSheet(s.id, 'basic'); requestReveal([s.id]); }
+      return s?.id ?? null;
+    },
     openDialog(which: 'apis' | 'flows') { store.ui.dialog = which; },
     failSave(msg: string) { store.saveError = msg; },
     hover(id: string | null) { store.ui.hoverEdge = id; },
@@ -414,6 +545,10 @@ function installShotHooks() {
   };
   (window as unknown as { __sa: typeof hooks }).__sa = hooks;
 }
+
+const overviewOpen = ref(false);
+const overviews = computed(() => (Array.isArray(store.spec.module?.overviews) ? store.spec.module!.overviews!.filter((x) => typeof x === 'string') : []));
+const overviewSrcs = computed(() => overviews.value.map((r) => `sa-draft://pkg/${r.split('/').map(encodeURIComponent).join('/')}`));
 
 const outsideTrunk = ref(false);
 async function refreshTrunkFlag() {
@@ -479,6 +614,7 @@ async function doSave() { if (await save()) flash('已保存'); }
       @kickoff="copyKickoff"
       @open-apis="store.ui.dialog = 'apis'"
       @open-flows="store.ui.dialog = 'flows'"
+      @home="leaveToStart"
     />
     <Transition name="todo">
       <TodoPanel v-if="store.ui.todoOpen" :compact="compact" @close="store.ui.todoOpen = false" />
@@ -502,11 +638,17 @@ async function doSave() { if (await save()) flash('已保存'); }
     <DockBar
       v-model:tool="tool" :zoom="viewport.zoom" :can-undo="store.undoN > 0" :can-redo="store.redoN > 0" :shift="sheetShift"
       @zoom-in="zoomIn()" @zoom-out="zoomOut()" @fit="fit" @undo="undo()" @redo="redo()"
+      :has-overview="overviews.length > 0" @overview="overviewOpen = true"
     />
     <Transition name="bigwin">
       <DialogApis v-if="store.ui.dialog === 'apis'" />
       <DialogFlows v-else-if="store.ui.dialog === 'flows'" />
     </Transition>
+    <SplitOverlay
+      v-if="split" ref="splitView" :src="split.url" :width="split.w" :height="split.h" :boxes="split.boxes" :recognize="recognizeBox"
+      @confirm="onSplitConfirm" @whole="onSplitWhole" @cancel="onSplitCancel"
+    />
+    <ImageViewer v-if="overviewOpen && overviewSrcs.length" :srcs="overviewSrcs" title="总览图" @close="overviewOpen = false" />
     <ConfirmModal />
     <ConflictModal />
     <div v-if="store.toast" class="toast">{{ store.toast }}</div>
