@@ -4,6 +4,7 @@ import { defaultRows, filterRows, isTodoErr, pdfImport, rowDir, rowErrors, rowSt
 import type { CreatedPackage, PdfFilter, PdfRow } from '../lib/pdfImport';
 import DirPicker from './DirPicker.vue';
 import Icon from './Icon.vue';
+import { useZoomPan } from '../lib/useZoomPan';
 
 const st = pdfImport.state!;
 const urls = st.pages.map((p) => URL.createObjectURL(new Blob([p as BlobPart], { type: 'image/png' })));
@@ -151,75 +152,10 @@ onBeforeUnmount(() => Object.values(doneThumbs).forEach((u) => URL.revokeObjectU
 
 // ---- 拼图放大查看层 ----
 const zoomOpen = ref(false);
-const nat = reactive({ w: 0, h: 0 });
-const zk = ref(1); // 当前缩放（相对原图像素）
-const zx = ref(0); // 图中心相对窗口中心的平移
-const zy = ref(0);
-const zDrag = ref(false);
-let zMoved = false;
-let zPtr: { id: number; x: number; y: number } | null = null;
-const fitK = () => (nat.w ? Math.min((window.innerWidth - 120) / nat.w, (window.innerHeight - 120) / nat.h) : 1);
-const maxK = () => Math.max(4, fitK() * 8);
-function zFit() { zk.value = fitK(); zx.value = 0; zy.value = 0; }
-/** 以窗口坐标 (px,py) 为中心缩放到 k */
-function zoomAt(k: number, px: number, py: number) {
-  const k2 = Math.min(maxK(), Math.max(fitK(), k));
-  const cx = px - window.innerWidth / 2;
-  const cy = py - window.innerHeight / 2;
-  const r = k2 / zk.value;
-  zx.value = cx - (cx - zx.value) * r;
-  zy.value = cy - (cy - zy.value) * r;
-  zk.value = k2;
-  if (k2 <= fitK() * 1.001) { zx.value = 0; zy.value = 0; }
-}
-function zOne(px = window.innerWidth / 2, py = window.innerHeight / 2) { zoomAt(1, px, py); }
-function openZoom() { nat.w = 0; zoomOpen.value = true; }
-function onZoomLoad(e: Event) {
-  const im = e.target as HTMLImageElement;
-  nat.w = im.naturalWidth; nat.h = im.naturalHeight;
-  zFit();
-}
-function onZoomWheel(e: WheelEvent) {
-  if (!nat.w) return;
-  // 滚轮 = 以鼠标处为中心缩放（平移靠拖拽）；触控板 pinch 带 ctrlKey、增量小，系数放大
-  const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-  zoomAt(zk.value * Math.exp(-d * (e.ctrlKey ? 0.01 : 0.002)), e.clientX, e.clientY);
-}
-function onZoomDown(e: PointerEvent) {
-  zPtr = { id: e.pointerId, x: e.clientX, y: e.clientY };
-  zMoved = false;
-}
-function onZoomMove(e: PointerEvent) {
-  if (!zPtr || zPtr.id !== e.pointerId) return;
-  const dx = e.clientX - zPtr.x;
-  const dy = e.clientY - zPtr.y;
-  if (!zMoved && Math.abs(dx) + Math.abs(dy) < 3) return;
-  if (!zMoved) {
-    // 真拖起来才捕获指针：捕获后 click 会落到捕获层上，点图片就会被当成点背景关掉
-    zMoved = true;
-    zDrag.value = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  }
-  zx.value += dx; zy.value += dy;
-  zPtr = { id: e.pointerId, x: e.clientX, y: e.clientY };
-}
-function onZoomUp(e: PointerEvent) {
-  if (zPtr?.id === e.pointerId) zPtr = null;
-  zDrag.value = false;
-}
-function onZoomBgClick(e: MouseEvent) {
-  if (zMoved) { zMoved = false; return; }
-  if ((e.target as HTMLElement).closest('.pi-zoom-img')) return;
-  zoomOpen.value = false;
-}
-function onZoomDbl(e: MouseEvent) {
-  if (zk.value > fitK() * 1.01) zFit(); else zOne(e.clientX, e.clientY);
-}
-const onZoomResize = () => { if (zoomOpen.value && zk.value <= fitK() * 1.001) zFit(); };
-watch(cur, () => { if (zoomOpen.value) nat.w = 0; });
+const { nat, zk, zDrag, zx, zy, zFit, zOne, reset: zReset, onLoad: onZoomLoad, onWheel: onZoomWheel, onDown: onZoomDown, onMove: onZoomMove, onUp: onZoomUp, onBgClick: onZoomBgClick, onDbl: onZoomDbl } = useZoomPan(zoomOpen, () => { zoomOpen.value = false; });
+function openZoom() { zReset(); zoomOpen.value = true; }
+watch(cur, () => { if (zoomOpen.value) zReset(); });
 watch([view, phase], () => { zoomOpen.value = false; });
-onMounted(() => window.addEventListener('resize', onZoomResize));
-onBeforeUnmount(() => window.removeEventListener('resize', onZoomResize));
 
 function onKey(e: KeyboardEvent) {
   // 放大查看层开着：Esc 只关它，←/→ 切页，其余不碰表单
@@ -629,13 +565,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 .pi-zoom { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; overflow: hidden; background: rgba(15, 17, 21, 0.88); cursor: grab; user-select: none; touch-action: none; }
 .pi-zoom.grabbing { cursor: grabbing; }
 .pi-zoom-img { flex: none; max-width: none; background: #fff; transform-origin: center; user-select: none; -webkit-user-drag: none; }
-.pi-zoom-page { position: absolute; top: 14px; left: 92px; padding: 4px 10px; font-size: 12px; color: #fff; background: rgba(255, 255, 255, 0.14); border-radius: 6px; pointer-events: none; }
-.pi-zoom-tools { position: absolute; top: 12px; right: 14px; display: flex; align-items: center; gap: 4px; padding: 4px; background: rgba(255, 255, 255, 0.14); border-radius: 8px; cursor: default; }
+.pi-zoom-page { position: absolute; top: 14px; left: 92px; padding: 4px 10px; font-size: 12px; color: #fff; background: rgba(24, 26, 31, 0.86); border-radius: 6px; pointer-events: none; }
+.pi-zoom-tools { position: absolute; top: 12px; right: 14px; display: flex; align-items: center; gap: 4px; padding: 4px; background: rgba(24, 26, 31, 0.86); border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); cursor: default; }
 .pi-zoom-tools button { height: 24px; min-width: 28px; padding: 0 8px; font-size: 12px; color: #fff; background: transparent; border: 0; border-radius: 5px; }
 .pi-zoom-tools button:hover { background: rgba(255, 255, 255, 0.2); }
 .pi-zoom-pct { min-width: 44px; text-align: center; font-size: 12px; color: #fff; font-variant-numeric: tabular-nums; }
-.pi-zoom-nav { position: absolute; top: 50%; width: 36px; height: 52px; margin-top: -26px; display: flex; align-items: center; justify-content: center; font-size: 18px; color: #fff; background: rgba(255, 255, 255, 0.16); border: 0; border-radius: 8px; cursor: pointer; }
-.pi-zoom-nav:hover:not(:disabled) { background: rgba(255, 255, 255, 0.28); }
+.pi-zoom-nav { position: absolute; top: 50%; width: 36px; height: 52px; margin-top: -26px; display: flex; align-items: center; justify-content: center; font-size: 18px; color: #fff; background: rgba(24, 26, 31, 0.78); border: 0; border-radius: 8px; cursor: pointer; }
+.pi-zoom-nav:hover:not(:disabled) { background: rgba(24, 26, 31, 0.95); }
 .pi-zoom-nav:disabled { opacity: 0.3; cursor: default; }
 .pi-zoom-nav.prev { left: 14px; }
 .pi-zoom-nav.next { right: 14px; }

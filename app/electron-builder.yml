@@ -17,7 +17,7 @@ extraResources:
     to: pdfpages
 mac:
   target:
-    - target: zip
+    - target: dmg
       arch: [universal]
   minimumSystemVersion: "13.0"
   # 两种芯片的包合并时，原生小工具本身已是通用二进制，原样放进去
@@ -26,3 +26,13 @@ mac:
   identity: "-" # 临时签名（ad-hoc）：Apple 芯片要求代码至少有签名；没有开发者证书，下载后仍需右键打开一次
   hardenedRuntime: false # 临时签名配 hardened runtime 会因库校验启动失败；正式签名公证时再打开
   category: public.app-category.developer-tools
+# 分发用 dmg：卷图标用 app 图标；打开后左边 app、右边「应用程序」快捷方式，拖过去即安装
+dmg:
+  title: "Sketch Canvas ${version}"
+  icon: build/icon.icns
+  contents:
+    - { x: 150, y: 190 }
+    - { x: 390, y: 190, type: link, path: /Applications }
+  window:
+    width: 540
+    height: 380
