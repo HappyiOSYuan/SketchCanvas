@@ -14,8 +14,8 @@
 
 ## 下载安装
 
-1. 打开本仓库的 **Releases** 页面，下载 `Sketch-Canvas-<版本>-universal.zip`（Apple 芯片和 Intel 通用）。
-2. 解压，把 `Sketch Canvas.app` 拖进「应用程序」。
+1. 打开本仓库的 **Releases** 页面，下载 `Sketch-Canvas-<版本>-universal.dmg`（Apple 芯片和 Intel 通用）。
+2. 双击打开 dmg，把 `Sketch Canvas` 拖到旁边的「应用程序」文件夹。
 3. 应用只有临时签名、没有公证：**第一次请右键 → 打开**（直接双击会被系统拦下）。若提示「已损坏」，在终端执行一次 `xattr -cr "/Applications/Sketch Canvas.app"`。
 
 限制：仅 macOS 13 及以上（Apple 芯片、Intel 都可以）；不支持 Windows。
@@ -72,7 +72,7 @@ npm run dev          # 开发运行
 npm test             # 单元测试
 npm run typecheck
 npm run dist         # 打包到 app/dist/mac-universal/（通用二进制，临时签名）
-npm run dist:share   # 打成可分发的 zip：app/dist/Sketch-Canvas-<版本>-universal.zip
+npm run dist:share   # 打成可分发的 dmg：app/dist/Sketch-Canvas-<版本>-universal.dmg
 npm run shot         # 用 examples/demo 生成界面截图（SA_SHOT_DIR 指定输出目录）
 ```
 

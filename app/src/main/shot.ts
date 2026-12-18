@@ -107,6 +107,10 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
     { file: 'app-shot-12-close-cards.png', w: 1440, h: 900, open: w12 },
     { file: 'app-shot-13a-split.png', w: 1440, h: 900, open: w13a, steps: [openSplit] },
     { file: 'app-shot-13b-split-done.png', w: 1440, h: 900, open: w13b, steps: [openSplit, 'await window.__sa.confirmSplit()', 'await window.__sa.fit()'] },
+    {
+      file: 'app-shot-13d-overview-zoom.png', w: 1440, h: 900, open: copy('demo-13d'),
+      steps: [openSplit, 'await window.__sa.confirmSplit()', 'window.__sa.openOverview(); await new Promise((r) => setTimeout(r, 800))', `const m = document.querySelector('.viewer-mask'); for (let n = 0; n < 8; n++) m?.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: 720, clientY: 450, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 200)); return document.querySelector('.viewer-pct')?.textContent ?? 'no viewer'`],
+    },
     { file: 'app-shot-13c-attachments.png', w: 1440, h: 900, open: w13c, steps: [openSplit, 'await window.__sa.confirmSplit()', 'return `浮卡：${window.__sa.openFirstAttached()}`'] },
   ];
 
@@ -117,6 +121,10 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
     shots.push(
       { file: 'app-shot-14a-pdf-grid.png', w: 1280, h: 720, steps: [open] },
       { file: 'app-shot-14b-pdf-page.png', w: 1280, h: 720, steps: [open, `document.querySelector('.pdf-import img, .pi-modal img')?.closest('button')?.click()`] },
+      {
+        file: 'app-shot-14c-pdf-zoom.png', w: 1280, h: 720,
+        steps: [open, `document.querySelector('.pdf-import img, .pi-modal img')?.closest('button')?.click(); await new Promise((r) => setTimeout(r, 300))`, `document.querySelector('.pi-big')?.click(); await new Promise((r) => setTimeout(r, 800))`, `const m = document.querySelector('.pi-zoom'); for (let n = 0; n < 6; n++) m?.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: 640, clientY: 360, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 200)); return document.querySelector('.pi-zoom-pct')?.textContent ?? 'no zoom'`],
+      },
     );
   }
 

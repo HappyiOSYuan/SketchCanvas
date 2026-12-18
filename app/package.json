@@ -14,8 +14,8 @@
     "typecheck:core": "npm --prefix ../spec-core run typecheck",
     "test": "vitest run",
     "shot": "npm run build:native && electron-vite build && electron . --shot",
-    "dist": "npm run build:native && electron-vite build && electron-builder --mac dir --universal",
-    "dist:share": "npm run build:native && electron-vite build && electron-builder --mac zip --universal",
+    "dist": "npm run build:native && electron-vite build && electron-builder --mac dir --universal -c.mac.identity=\"$(node scripts/sign-identity.mjs)\"",
+    "dist:share": "npm run build:native && electron-vite build && electron-builder --mac dmg --universal",
     "install:app": "rm -rf \"/Applications/Sketch Canvas.app\" && ditto \"dist/mac-universal/Sketch Canvas.app\" \"/Applications/Sketch Canvas.app\""
   },
   "dependencies": {

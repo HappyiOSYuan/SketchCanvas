@@ -631,9 +631,12 @@ select.input.mini { width: 112px; flex: none; }
 .input.area { field-sizing: content; min-height: 52px; max-height: 320px; }
 
 /* ---------- 附图 / 总览图 / 拆图 ---------- */
-.viewer-mask { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; padding: 56px 24px 24px; background: rgba(27, 29, 33, 0.72); -webkit-app-region: no-drag; }
-.viewer-img { max-width: 100%; max-height: 100%; object-fit: contain; background: #fff; border-radius: 4px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); -webkit-user-drag: none; }
+.viewer-mask { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; overflow: hidden; background: rgba(27, 29, 33, 0.72); cursor: grab; user-select: none; touch-action: none; -webkit-app-region: no-drag; }
+.viewer-mask.grabbing { cursor: grabbing; }
+.viewer-img { flex: none; max-width: none; transform-origin: center; background: #fff; border-radius: 4px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); -webkit-user-drag: none; }
 .viewer-bar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: 8px; font-size: 12px; }
+.viewer-bar { cursor: default; }
+.viewer-pct { min-width: 44px; text-align: center; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .viewer-cap { min-width: 60px; text-align: center; color: var(--text-secondary); }
 .att-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
 .att-item { position: relative; width: 72px; height: 92px; border: 1px solid var(--border-base); border-radius: 6px; overflow: hidden; background: var(--bg-subtle); }
