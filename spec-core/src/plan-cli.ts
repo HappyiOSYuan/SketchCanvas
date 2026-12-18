@@ -45,6 +45,7 @@ const repoAbs = expandHome(mod.repo);
 const existingNames: string[] = [];
 const byDir = new Map<string, string[]>();
 for (const s of spec.screens) {
+  if (s.existing || s.variant_of) continue;
   const d = resolve(repoAbs, s.dir ?? mod.dir);
   if (!byDir.has(d)) byDir.set(d, []);
   byDir.get(d)!.push(s.id);

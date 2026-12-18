@@ -219,8 +219,8 @@ onBeforeUnmount(() => {
       <div ref="wrap" class="split-wrap" data-test="split-wrap" :style="{ width: `${dispW}px`, height: `${dispH}px` }" @pointerdown="onDown">
         <img :src="src" alt="" />
         <div
-          v-for="it in items" :key="it.uid" class="sbox" :class="{ note: it.kind === 'note', sel: selected === it.uid }"
-          :data-uid="it.uid" :data-kind="it.kind" :style="boxStyle(it)"
+          v-for="(it, k) in items" :key="it.uid" class="sbox" :class="{ note: it.kind === 'note', sel: selected === it.uid }"
+          :data-uid="it.uid" :data-kind="it.kind" :style="{ ...boxStyle(it), '--i': k }"
         >
           <span class="sno">{{ label(it) }}</span>
           <template v-if="selected === it.uid">

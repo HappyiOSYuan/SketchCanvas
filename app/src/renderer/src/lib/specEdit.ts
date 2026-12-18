@@ -1,4 +1,5 @@
 import type { SpecPatch, YamlPath } from '../../../main/saveSpec';
+import { newScreen } from '../../../../../spec-core/src/defaults';
 import type { ApiRef, Link, Screen, Spec } from '../../../shared/api';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -61,8 +62,54 @@ export function uniqueId(existing: Iterable<string>, base = 'Page'): string {
 
 export const ID_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
 
+/** 展示页 = 声明了 variant_of（包括还没选主页面的空串）的页面 */
+export const isVariant = (s: Screen | undefined): boolean => !!s && typeof s.variant_of === 'string';
+/** 主页面 id 的所有展示页 id（按 screens 顺序） */
+export function variantIdsOf(spec: Spec, main: string): string[] {
+  return arr<Screen>(spec.screens).filter((s) => isObj(s) && s.variant_of === main && typeof s.id === 'string').map((s) => s.id);
+}
+/** 展示页的画布名：<主页面>V2、V3…，不与 taken 重复；主页面名不合法返回 ''。 */
+export function variantIdFor(main: string, taken: Iterable<string> = []): string {
+  if (!ID_RE.test(main)) return '';
+  const used = new Set(taken);
+  for (let n = 2; ; n++) if (!used.has(`${main}V${n}`)) return `${main}V${n}`;
+}
+/** 设为 main 的另一种展示：写 variant_of（main 为 '' = 只切到展示模式、还没选主页面）；同时去掉 existing（两者互斥）。 */
+export function setVariantPatches(spec: Spec, id: string, main: string): SpecPatch[] {
+  return [...screenDel(spec, id, ['existing']), ...screenSet(spec, id, ['variant_of'], main)];
+}
+/** 切回普通页：只删 variant_of / when 两个字段（其余字段原样保留）。 */
+export function clearVariantPatches(spec: Spec, id: string): SpecPatch[] {
+  return [...screenDel(spec, id, ['variant_of']), ...screenDel(spec, id, ['when'])];
+}
+
+/** 占位页面名（Page1、Page2…）。 */
+export const isPlaceholderId = (id: string): boolean => /^Page\d+$/.test(id);
+
+/** 由已有页面的类名推画布页面名：去开头一个 GF（去后仍以字母开头才去），去结尾 ViewController / Controller / VC（取最长匹配）；
+ *  结果为空或不合法返回 ''；与 taken 里的 id 冲突时加 2、3… 后缀。 */
+export function pageIdFromClass(cls: string, taken: Iterable<string> = []): string {
+  let n = cls.trim();
+  if (/^GF/.test(n) && /^[A-Za-z]/.test(n.slice(2))) n = n.slice(2);
+  for (const suf of ['ViewController', 'Controller', 'VC']) {
+    if (n.endsWith(suf)) { n = n.slice(0, -suf.length); break; }
+  }
+  if (!n || !ID_RE.test(n)) return '';
+  const used = new Set(taken);
+  if (!used.has(n)) return n;
+  for (let i = 2; ; i++) if (!used.has(`${n}${i}`)) return `${n}${i}`;
+}
+
 export function addScreenPatches(spec: Spec, screen: Screen): SpecPatch[] {
   return appendTo(spec, ['screens'], screen);
+}
+
+/** 手动新建的空白页：不写 title、不写 draft（缺草稿图，设计门会报 1 个错，直到补图或声明 draft: none）。 */
+export function blankScreen(id: string): Screen {
+  const s = newScreen({ id, kind: 'swiftui' });
+  delete (s as { title?: string }).title;
+  delete (s as { draft?: string }).draft;
+  return s;
 }
 
 /** 页面改 id：同步 links 的 from / to、entries.to、flows.screens、interrupts 的 then.to、open.blocks。 */
@@ -88,6 +135,7 @@ export function renameScreenPatches(spec: Spec, oldId: string, newId: string, dr
     });
   });
   arr<Screen>(spec.screens).forEach((s, i) => {
+    if (isObj(s) && s.variant_of === oldId) out.push({ path: ['screens', i, 'variant_of'], value: newId });
     arr<{ blocks?: string[] | string }>(s?.open).forEach((o, oi) => {
       if (!isObj(o)) return;
       if (o.blocks === oldId) out.push({ path: ['screens', i, 'open', oi, 'blocks'], value: newId });
@@ -97,28 +145,34 @@ export function renameScreenPatches(spec: Spec, oldId: string, newId: string, dr
   return out;
 }
 
-export interface RemoveInfo { links: number; entries: number }
+export interface RemoveInfo { links: number; entries: number; /** 一起删的展示页数 */ variants: number }
+
+/** 删主页面时一起删的页面：自己 + 它的展示页 */
+export const removalGroup = (spec: Spec, id: string): string[] => [id, ...variantIdsOf(spec, id)];
 
 export function removeScreenInfo(spec: Spec, id: string): RemoveInfo {
+  const ids = new Set(removalGroup(spec, id));
   return {
-    links: arr<Link>(spec.links).filter((l) => isObj(l) && (l.from === id || l.to === id)).length,
-    entries: arr<{ to?: string }>(spec.module?.entries).filter((e) => isObj(e) && e.to === id).length,
+    links: arr<Link>(spec.links).filter((l) => isObj(l) && (ids.has(l.from) || (typeof l.to === 'string' && ids.has(l.to)))).length,
+    entries: arr<{ to?: string }>(spec.module?.entries).filter((e) => isObj(e) && typeof e.to === 'string' && ids.has(e.to)).length,
+    variants: ids.size - 1,
   };
 }
 
-/** 删页面：连同它出入的连线、指向它的入口、flows 里的成员关系一起删。草稿图文件不动。 */
+/** 删页面：连同它出入的连线、指向它的入口、flows 里的成员关系一起删；主页面的展示页一并删。草稿图文件不动。 */
 export function removeScreenPatches(spec: Spec, id: string): SpecPatch[] {
   const si = screenIndex(spec, id);
   if (si < 0) return [];
+  const ids = new Set(removalGroup(spec, id));
   const out: SpecPatch[] = [];
-  const linkIdx = arr<Link>(spec.links).flatMap((l, i) => (isObj(l) && (l.from === id || l.to === id) ? [i] : []));
+  const linkIdx = arr<Link>(spec.links).flatMap((l, i) => (isObj(l) && (ids.has(l.from) || (typeof l.to === 'string' && ids.has(l.to))) ? [i] : []));
   out.push(...removeIndices(spec, ['links'], linkIdx));
-  const entryIdx = arr<{ to?: string }>(spec.module?.entries).flatMap((e, i) => (isObj(e) && e.to === id ? [i] : []));
+  const entryIdx = arr<{ to?: string }>(spec.module?.entries).flatMap((e, i) => (isObj(e) && typeof e.to === 'string' && ids.has(e.to) ? [i] : []));
   out.push(...removeIndices(spec, ['module', 'entries'], entryIdx));
   arr<{ screens?: string[] }>(spec.flows).forEach((f, fi) => {
-    if (isObj(f) && Array.isArray(f.screens) && f.screens.includes(id)) out.push({ path: ['flows', fi, 'screens'], value: f.screens.filter((x) => x !== id) });
+    if (isObj(f) && Array.isArray(f.screens) && f.screens.some((x) => ids.has(x))) out.push({ path: ['flows', fi, 'screens'], value: f.screens.filter((x) => !ids.has(x)) });
   });
-  out.push(...removeIndices(spec, ['screens'], [si]));
+  out.push(...removeIndices(spec, ['screens'], [...ids].map((x) => screenIndex(spec, x))));
   return out;
 }
 
@@ -193,6 +247,21 @@ export function addApiPatches(spec: Spec, id: string, api: { ref?: string; endpo
   const cur = spec.screens[i].apis;
   if (Array.isArray(cur) && cur.length) return [{ path: ['screens', i, 'apis', cur.length], value: item }];
   return setPath(spec, ['screens', i, 'apis'], [item]);
+}
+
+/** 一次加多个接口（一步撤销），按给定顺序追加。 */
+export function addApisPatches(spec: Spec, id: string, apis: { ref?: string; endpoint: string }[]): SpecPatch[] {
+  const i = screenIndex(spec, id);
+  if (i < 0 || !apis.length) return [];
+  const items = apis.map((api) => {
+    const item: Record<string, unknown> = {};
+    if (api.ref) item.ref = api.ref;
+    item.endpoint = api.endpoint;
+    return item;
+  });
+  const cur = spec.screens[i].apis;
+  if (Array.isArray(cur) && cur.length) return items.map((item, k) => ({ path: ['screens', i, 'apis', cur.length + k], value: item }));
+  return setPath(spec, ['screens', i, 'apis'], items);
 }
 
 /** 去掉第 ai 个接口；删光时连 apis 键一起删，让 S02 继续提醒。 */

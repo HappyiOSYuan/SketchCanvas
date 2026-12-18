@@ -3,13 +3,19 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
 import { PORT_H, PORT_TOP, portWidth } from '../lib/graph';
 import type { PageData } from '../lib/graph';
+import { setDraftAspect } from '../lib/draftSize';
 import { fileToPng } from '../lib/image';
+import { dropTarget, entering } from '../lib/motion';
 import { draftBust, flash, openSheet, renameScreen, replaceDraft, store } from '../store';
 import Icon from './Icon.vue';
 import { kindLabel } from '../../../../../spec-core/src/types';
 
 const props = defineProps<{ data: PageData; selected?: boolean }>();
 const src = computed(() => (props.data.draftRel ? `sa-draft://pkg/${props.data.draftRel.split('/').map(encodeURIComponent).join('/')}?v=${draftBust.value}` : ''));
+function onImgLoad(e: Event) {
+  const img = e.target as HTMLImageElement;
+  if (props.data.draftRel) setDraftAspect(props.data.draftRel, img.naturalWidth, img.naturalHeight);
+}
 const shownChips = computed(() => props.data.chips.slice(0, 3));
 const moreChips = computed(() => props.data.chips.length - shownChips.value.length);
 
@@ -57,7 +63,9 @@ async function finish(save: boolean) {
 </script>
 
 <template>
-  <div class="sc-node" :class="{ sel: selected || store.ui.selectedNode === data.id }" @mouseenter="store.ui.hoverNode = data.id" @mouseleave="store.ui.hoverNode = null">
+  <div
+    class="sc-node" :class="{ sel: selected || store.ui.selectedNode === data.id, 'is-entering': entering.has(data.id), 'drop-target': dropTarget === data.id }"
+    :style="{ height: `${data.height}px`, ...(entering.has(data.id) ? { animationDelay: `${entering.get(data.id)}ms` } : {}) }" @mouseenter="store.ui.hoverNode = data.id" @mouseleave="store.ui.hoverNode = null">
     <div v-if="data.chips.length" class="sc-chips">
       <span v-for="(c, i) in shownChips" :key="i" class="sc-chip" :class="{ ret: c.action !== 'stay' }" :title="`${c.action}：${c.text}`">{{ c.action }}: {{ c.text }}</span>
       <span v-if="moreChips > 0" class="sc-chip ret">+{{ moreChips }}</span>
@@ -65,11 +73,15 @@ async function finish(save: boolean) {
     <div class="sc-head">
       <input v-if="renaming" ref="inputEl" v-model="draft" class="sc-rename mono nodrag nopan" aria-label="页面名称" @blur="finish(true)" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()" @keydown.esc.stop.prevent="finish(false)" @mousedown.stop @pointerdown.stop />
       <span v-else class="sc-id mono" :title="data.id">{{ data.id }}</span>
+      <span v-if="data.existing" class="tag-existing" data-test="existing-tag" :title="data.existing.modify ? '工程里已有的共用页面，这次要改它' : '工程里已有的页面，只跳转、不改它的代码'">{{ data.existing.modify ? '已有 · 要改' : '已有' }}</span>
       <span v-if="data.errors" class="badge err" title="设计门 error">{{ data.errors }} 错</span>
       <span v-else-if="data.warns" class="badge warn" title="设计门 warn">{{ data.warns }} 警</span>
     </div>
+    <div v-if="data.variant" class="sc-vrow">
+      <span v-if="data.variant" class="tag-variant" data-test="variant-tag" :title="data.variant.of ? `${data.variant.of} 页的另一种展示（同一个类）` : '某页的另一种展示，还没选主页面'">{{ data.variant.of ? `${data.variant.of} 的展示` : '展示 · 未选主页' }}</span>
+    </div>
     <div v-if="data.draftState === 'ok'" class="sc-thumb">
-      <img :src="src" :alt="data.id" draggable="false" />
+      <img :src="src" :alt="data.id" draggable="false" @load="onImgLoad" />
       <span v-if="data.dirTag" class="dir-tag" :title="`本页代码目录：${data.dirTag}`"><Icon name="folder" />{{ data.dirTag }}</span>
       <span v-if="data.attachCount" class="sc-att" :title="`${data.attachCount} 张需求说明截图（附图）`">附图 {{ data.attachCount }}</span>
     </div>
@@ -83,14 +95,18 @@ async function finish(save: boolean) {
       </span>
       <span v-if="data.dirTag" class="dir-tag"><Icon name="folder" />{{ data.dirTag }}</span>
     </div>
-    <div v-else class="sc-thumb none">
+    <div v-else class="sc-thumb none" :class="{ blank: !data.draftDeclaredNone && !data.existing && !data.variant }">
       <Icon name="image" />
-      <span>无草稿图</span>
+      <span>{{ data.existing ? '无草稿图' : data.draftDeclaredNone ? '本页无草稿图' : '还没有草稿图' }}</span>
       <span v-if="data.dirTag" class="dir-tag"><Icon name="folder" />{{ data.dirTag }}</span>
     </div>
-    <div class="sc-foot">
+    <div v-if="data.variant" class="sc-foot sc-foot-variant" data-test="variant-when">
+      <span class="when" :class="{ empty: !data.variant.when.trim() }" :title="data.variant.when || '还没写什么时候显示成这样'">{{ data.variant.when.trim() || '还没写 when' }}</span>
+    </div>
+    <div v-else class="sc-foot">
       <span>{{ data.apiCount }} 接口</span>
-      <span class="kind mono" :class="{ def: data.kindDefault }" :title="data.kindDefault ? 'kind 还是默认值，没确认' : ''">{{ data.kindDefault ? `默认: ${kindLabel(data.kind)}` : kindLabel(data.kind) }}</span>
+      <span v-if="data.existing" class="kind mono" :title="data.existing.cls || '还没选文件'">{{ data.existing.cls || '还没选文件' }}</span>
+      <span v-else class="kind mono" :class="{ def: data.kindDefault }" :title="data.kindDefault ? 'kind 还是默认值，没确认' : ''">{{ data.kindDefault ? `默认: ${kindLabel(data.kind)}` : kindLabel(data.kind) }}</span>
     </div>
     <div v-if="data.ports.length" class="ports" aria-label="跳转分支端口">
       <div

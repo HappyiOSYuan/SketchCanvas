@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { growHooks } from '../lib/growFrom';
+const zoomGrow = growHooks({ target: '.pi-zoom-img' });
+const modalGrow = growHooks({ target: '.modal' });
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { defaultRows, filterRows, isTodoErr, pdfImport, rowDir, rowErrors, rowStates, summarize } from '../lib/pdfImport';
 import type { CreatedPackage, PdfFilter, PdfRow } from '../lib/pdfImport';
 import DirPicker from './DirPicker.vue';
 import Icon from './Icon.vue';
+import { useReducedMotion } from '../lib/useReducedMotion';
 import { useZoomPan } from '../lib/useZoomPan';
 
 const st = pdfImport.state!;
@@ -86,6 +90,13 @@ function openPreview(i: number) { cur.value = i; view.value = 'preview'; }
 function go(d: number) { cur.value = Math.min(total - 1, Math.max(0, cur.value + d)); }
 const focusId = (id: string) => { void nextTick(() => (document.getElementById(id) as HTMLInputElement | null)?.focus()); };
 watch([view, cur], () => { if (view.value === 'preview' && phase.value === 'edit') focusId('pi-pv-name'); });
+// 逐页大图：胶片条里当前页跟着滚到可见（大图本身不做滑动，连按 ← → 才不会排队）
+const reduced = useReducedMotion();
+watch([view, cur], async () => {
+  if (view.value !== 'preview') return;
+  await nextTick();
+  document.querySelector('.pi-film.cur')?.scrollIntoView({ behavior: reduced.value ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' });
+});
 
 async function create() {
   if (!canGo.value) return;
@@ -152,7 +163,7 @@ onBeforeUnmount(() => Object.values(doneThumbs).forEach((u) => URL.revokeObjectU
 
 // ---- 拼图放大查看层 ----
 const zoomOpen = ref(false);
-const { nat, zk, zDrag, zx, zy, zFit, zOne, reset: zReset, onLoad: onZoomLoad, onWheel: onZoomWheel, onDown: onZoomDown, onMove: onZoomMove, onUp: onZoomUp, onBgClick: onZoomBgClick, onDbl: onZoomDbl } = useZoomPan(zoomOpen, () => { zoomOpen.value = false; });
+const { nat, zk, zDrag, zAnim, zx, zy, zFit, zOne, reset: zReset, onLoad: onZoomLoad, onWheel: onZoomWheel, onDown: onZoomDown, onMove: onZoomMove, onUp: onZoomUp, onBgClick: onZoomBgClick, onDbl: onZoomDbl } = useZoomPan(zoomOpen, () => { zoomOpen.value = false; });
 function openZoom() { zReset(); zoomOpen.value = true; }
 watch(cur, () => { if (zoomOpen.value) zReset(); });
 watch([view, phase], () => { zoomOpen.value = false; });
@@ -276,7 +287,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
         <!-- 完成态 -->
         <div v-if="phase === 'done'" class="pi-grid-wrap">
           <div class="pi-grid">
-            <div v-for="(c, k) in created" :key="c.page" class="pi-done-card" :class="{ 'next-hl': k === 0 }">
+            <div v-for="(c, k) in created" :key="c.page" class="pi-done-card" :class="{ 'next-hl': k === 0 }" :style="{ '--i': k }">
               <div class="pi-done-thumb"><img :src="doneThumbs[c.page] ?? urls[c.page]" alt="" /></div>
               <div class="pi-done-meta">
                 <div class="pi-done-r1"><b>{{ c.name }}</b><span class="badge pending-split">待拆图</span></div>
@@ -433,10 +444,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
         </div>
       </div>
     </div>
-  </div>
-  <!-- 拼图放大查看层 -->
+  <!-- 拼图放大查看层（放在 .modal-mask 里，组件保持单根节点才能整体做开合动画） -->
+  <Transition :css="false" v-bind="zoomGrow">
   <div v-if="zoomOpen" class="pi-zoom" :class="{ grabbing: zDrag }" @wheel.prevent="onZoomWheel" @pointerdown="onZoomDown" @pointermove="onZoomMove" @pointerup="onZoomUp" @pointercancel="onZoomUp" @click="onZoomBgClick">
-    <img class="pi-zoom-img" :src="urls[cur]" alt="" draggable="false" :style="{ visibility: nat.w ? 'visible' : 'hidden', width: nat.w + 'px', height: nat.h + 'px', transform: `translate(${zx}px, ${zy}px) scale(${zk})` }" @load="onZoomLoad" @dblclick="onZoomDbl" />
+    <img class="pi-zoom-img" :class="{ 'z-anim': zAnim }" :src="urls[cur]" alt="" draggable="false" :style="{ visibility: nat.w ? 'visible' : 'hidden', width: nat.w + 'px', height: nat.h + 'px', transform: `translate(${zx}px, ${zy}px) scale(${zk})` }" @load="onZoomLoad" @dblclick="onZoomDbl" />
     <div class="pi-zoom-page">第 {{ cur + 1 }} / {{ total }} 页</div>
     <div class="pi-zoom-tools" @pointerdown.stop @click.stop @dblclick.stop>
       <span class="pi-zoom-pct">{{ Math.round(zk * 100) }}%</span>
@@ -447,7 +458,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
     <button class="pi-zoom-nav prev" :disabled="cur === 0" aria-label="上一页" @pointerdown.stop @click.stop="go(-1)"><Icon name="chevron-down" style="transform: rotate(90deg)" /></button>
     <button class="pi-zoom-nav next" :disabled="cur === total - 1" aria-label="下一页" @pointerdown.stop @click.stop="go(1)"><Icon name="chevron-down" style="transform: rotate(-90deg)" /></button>
   </div>
-  <DirPicker v-if="picking !== null" :repo="repo" :initial="rowDir(rows[picking])" @close="picking = null" @pick="pickDir" />
+  </Transition>
+  <Transition :css="false" v-bind="modalGrow">
+    <DirPicker v-if="picking !== null" :repo="repo" :initial="rowDir(rows[picking])" @close="picking = null" @pick="pickDir" />
+  </Transition>
+  </div>
 </template>
 
 <style scoped>
@@ -460,6 +475,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 
 /* 顶栏 */
 .pi-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 18px 10px; border-bottom: 1px solid var(--border-subtle); }
+.pi-head { transition: background-color var(--motion-base) var(--ease-std), border-color var(--motion-base) var(--ease-std); }
 .pi-head.okh { background: #f7fdf9; border-bottom-color: var(--ok-border); }
 .pi-head-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pi-head-title { display: flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 600; }
@@ -482,7 +498,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 .pi-prog-txt { font-size: 12px; font-weight: 600; color: var(--accent); white-space: nowrap; }
 .pi-prog-pct { font-size: 11.5px; color: var(--accent); font-family: var(--mono); }
 .pi-prog-track { flex: 1; height: 7px; overflow: hidden; background: rgba(0, 102, 204, 0.14); border-radius: 999px; }
-.pi-prog-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 200ms; }
+.pi-prog-fill { position: relative; overflow: hidden; height: 100%; background: var(--accent); border-radius: 999px; transition: width var(--motion-slow) var(--ease-out); }
+.pi-prog-fill::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent); transform: translateX(-100%); animation: prog-sheen 1.4s linear infinite; }
+@keyframes prog-sheen { to { transform: translateX(100%); } }
 .pi-fail-banner { flex: none; display: flex; align-items: center; gap: 10px; padding: 9px 18px; font-size: 11.5px; background: var(--err-bg); border-bottom: 1px solid var(--err-border); }
 .pi-fail-banner .ic { flex: none; font-size: 16px; color: var(--err); }
 .pi-fail-banner b { color: var(--err); }
@@ -492,6 +510,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 .pi-bar-l { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pi-filter, .pi-view-seg { display: inline-flex; align-items: center; gap: 2px; padding: 2px; background: var(--bg-surface); border: 1px solid var(--border-base); border-radius: 7px; }
 .pi-filter button, .pi-view-seg button { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; font-size: 11px; color: var(--text-secondary); background: transparent; border: 0; border-radius: 5px; }
+.pi-filter button, .pi-view-seg button, .pi-seg button { transition: background-color 120ms var(--ease-std), color 120ms var(--ease-std), box-shadow 120ms var(--ease-std); }
 .pi-filter button.on { font-weight: 600; color: var(--accent); background: var(--accent-bg); }
 .pi-filter button.err-tab { color: var(--err); }
 .pi-filter .dot { width: 6px; height: 6px; background: var(--err); border-radius: 50%; }
@@ -502,9 +521,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 /* 主体 / 网格 */
 .pi-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: #f4f5f7; }
 .pi-grid-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 18px 12px; }
+/* 网格 / 逐页大图切换：单向入场，不等旧视图退场 */
+.pi-grid-wrap, .pi-preview-split { animation: pi-view-in var(--motion-fast) var(--ease-out); }
+@keyframes pi-view-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .pi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .pi-empty { grid-column: 1 / -1; padding: 40px 0; text-align: center; color: var(--text-tertiary); }
 .pi-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--bg-surface); border: 1px solid var(--border-base); border-radius: 10px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04); }
+.pi-card, .pi-card-hd { transition: border-color var(--motion-fast) var(--ease-std), background-color var(--motion-fast) var(--ease-std), box-shadow var(--motion-fast) var(--ease-std); }
+.pi-card.is-building .badge.accent { animation: building-pulse 1.2s ease-in-out infinite; }
+@keyframes building-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.58; } }
 .pi-card.is-err { border-color: var(--err-border); box-shadow: 0 0 0 2px rgba(200, 35, 51, 0.1); }
 .pi-card.is-cur { border-color: var(--accent-border); box-shadow: 0 0 0 2px rgba(0, 102, 204, 0.1); }
 .pi-card.is-skip { background: #fafafb; border-color: var(--border-subtle); }
@@ -519,7 +544,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 .pi-pg-no.errc { color: var(--err); }
 .pi-pg-no.curc { color: var(--accent); }
 .ok-dot, .err-dot { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 700; color: #fff; border-radius: 50%; }
-.ok-dot { background: var(--ok); }
+.ok-dot { background: var(--ok); animation: pop-check 260ms var(--ease-out); }
+@keyframes pop-check { from { opacity: 0; transform: scale(0.65); } to { opacity: 1; transform: scale(1); } }
 .err-dot { background: var(--err); }
 .pi-seg { display: inline-flex; align-items: center; gap: 1px; flex: none; padding: 1.5px; background: rgba(27, 29, 33, 0.06); border-radius: 5px; }
 .pi-seg button { height: 18px; max-width: 150px; padding: 0 7px; font-size: 10.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: transparent; border: 0; border-radius: 4px; }
@@ -576,6 +602,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 .pi-zoom-nav.prev { left: 14px; }
 .pi-zoom-nav.next { right: 14px; }
 .pi-nav-btn { position: absolute; top: 50%; width: 32px; height: 44px; display: flex; align-items: center; justify-content: center; margin-top: -22px; font-size: 16px; background: rgba(255, 255, 255, 0.94); border: 1px solid var(--border-base); border-radius: 8px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); }
+.pi-nav-btn { transition: background-color var(--motion-instant) var(--ease-std), transform 120ms var(--ease-out); }
+.pi-nav-btn:active:not(:disabled) { transform: scale(0.94); }
 .pi-nav-btn:disabled { opacity: 0.35; }
 .pi-nav-btn.prev { left: 10px; }
 .pi-nav-btn.next { right: 10px; }
@@ -601,7 +629,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 .pi-sf-nav .tip { font-size: 11px; color: var(--text-tertiary); }
 .pi-sf-nav .btns { display: inline-flex; gap: 6px; }
 .pi-filmstrip { flex: none; height: 76px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(84px, 1fr); gap: 8px; padding: 8px 18px; overflow-x: auto; background: var(--bg-surface); border-top: 1px solid var(--border-base); }
-.pi-film { position: relative; display: flex; align-items: center; justify-content: center; padding: 2px; overflow: hidden; background: #fff; border: 1.5px solid var(--border-base); border-radius: 6px; }
+.pi-film { transition: border-color 120ms var(--ease-std), box-shadow 120ms var(--ease-std), opacity 120ms var(--ease-std); position: relative; display: flex; align-items: center; justify-content: center; padding: 2px; overflow: hidden; background: #fff; border: 1.5px solid var(--border-base); border-radius: 6px; }
 .pi-film img { width: 100%; height: 100%; object-fit: contain; }
 .pi-film.cur { border-color: var(--accent); box-shadow: 0 0 0 2.5px rgba(0, 102, 204, 0.16); }
 .pi-film.skip { opacity: 0.48; background: var(--bg-subtle); }
@@ -614,6 +642,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 .pi-film-st.todo { background: #fff; border: 1.5px solid var(--border-strong); }
 
 /* 完成态卡片 */
+.pi-done-card { animation: card-rise var(--motion-base) var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 5) * 36ms); }
+@keyframes card-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .pi-done-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--bg-surface); border: 1px solid var(--border-base); border-radius: 10px; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05); }
 .pi-done-card.next-hl { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(0, 102, 204, 0.14); }
 .pi-done-thumb { height: 110px; padding: 7px 9px; background: #eceef2; border-bottom: 1px solid var(--border-subtle); }

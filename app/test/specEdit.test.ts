@@ -8,8 +8,9 @@ import { saveSpec } from '../src/main/saveSpec';
 import type { SpecPatch } from '../src/main/saveSpec';
 import type { Spec } from '../src/shared/api';
 import {
-  addApiPatches, addAttachmentPatches, addLinkPatches, addOverviewPatches, removeAttachmentPatches, addScreenPatches, appendTo, cleanLink, confirmAllPatches, removeApiPatches, removeIndices, removeLinkPatches,
-  removeScreenInfo, removeScreenPatches, renameScreenPatches, replaceLinkPatches, screenSet, setPath, uniqueId,
+  addApiPatches, addApisPatches, addAttachmentPatches, blankScreen, addLinkPatches, addOverviewPatches, removeAttachmentPatches, addScreenPatches, appendTo, cleanLink, confirmAllPatches, removeApiPatches, removeIndices, removeLinkPatches,
+  removeScreenInfo, removeScreenPatches, renameScreenPatches, replaceLinkPatches, screenDel, screenSet, setPath, uniqueId,
+  clearVariantPatches, setVariantPatches, variantIdFor, variantIdsOf, isVariant, removalGroup,
 } from '../src/renderer/src/lib/specEdit';
 
 const SAMPLE = resolve(__dirname, '../../examples/_private/spec.yaml');
@@ -157,6 +158,14 @@ describe('接口与 branches 写出的 YAML 形状', () => {
     const t2 = run(base, addApiPatches(P(base), 'B', { ref: '2', endpoint: 'x.do' }));
     expect(P(t2).screens[1].apis).toEqual([{ ref: '2', endpoint: 'x.do' }]);
   });
+  it('批量加接口：一次加多个、按顺序追加；apis 为 none 时新建', () => {
+    const a = [{ ref: '2', endpoint: 'a.do' }, { endpoint: 'b.do' }];
+    let t = run(base, addApisPatches(P(base), 'B', a));
+    expect(P(t).screens[1].apis).toEqual(a);
+    t = run(t, addApisPatches(P(t), 'B', [{ endpoint: 'c.do' }, { endpoint: 'd.do' }]));
+    expect(P(t).screens[1].apis).toEqual([...a, { endpoint: 'c.do' }, { endpoint: 'd.do' }]);
+    expect(addApisPatches(P(base), 'A', [])).toEqual([]);
+  });
   it('去掉接口：删光时连 apis 键一起删（让 S02 继续提醒）', () => {
     let t = run(base, addApiPatches(P(base), 'A', { endpoint: 'a.do' }));
     t = run(t, addApiPatches(P(t), 'A', { endpoint: 'b.do' }));
@@ -212,5 +221,146 @@ describe('附图与总览图写回', () => {
     t = run(t, addOverviewPatches(P(t), 'drafts/overview/20261217-111500.png'));
     expect(P(t).module.overviews).toEqual(['drafts/overview/20261217-101500.png', 'drafts/overview/20261217-111500.png']);
     expect({ ...P(t).module, overviews: undefined }).toEqual({ ...before, overviews: undefined });
+  });
+});
+
+describe('工程里已有的页面 existing 的读写', () => {
+  const text = 'version: 1\nscreens:\n  - id: A\n    kind: form\n    draft: none\n    design: direct\n';
+  const spec = () => P(text);
+
+  it('整段写入、改 change、删除', () => {
+    const t1 = run(text, screenSet(spec(), 'A', ['existing'], { file: 'Modules/领料/GFPickingSheetVC.swift', class: 'GFPickingSheetVC', change: 'none' }));
+    expect(P(t1).screens[0].existing).toEqual({ file: 'Modules/领料/GFPickingSheetVC.swift', class: 'GFPickingSheetVC', change: 'none' });
+    const t2 = run(t1, screenSet(P(t1), 'A', ['existing', 'change'], 'modify'));
+    expect(P(t2).screens[0].existing?.change).toBe('modify');
+    const t3 = run(t2, screenDel(P(t2), 'A', ['existing']));
+    expect(P(t3).screens[0].existing).toBeUndefined();
+    expect(P(t3).screens[0].kind).toBe('form');
+  });
+});
+
+describe('卡片数据：已有页面', () => {
+  it('existing 的页面带类名和要改标记，且不算 kind 默认', async () => {
+    const { buildGraph } = await import('../src/renderer/src/lib/graph');
+    const sp = {
+      version: 1, module: { name: 'm', repo: '.', dir: 'Modules/X', prefix: 'P' },
+      screens: [
+        { id: 'A', kind: 'form', draft: 'none', design: 'direct' },
+        { id: 'S', existing: { file: 'Modules/a/S.swift', class: 'GFS', change: 'modify' } },
+      ],
+    } as unknown as Spec;
+    const g = buildGraph(sp, { nodes: {} }, { findings: [], draftMissing: new Set(), kindDefault: new Set(['A', 'S']) });
+    const d = (id: string) => g.nodes.find((n) => n.id === id)!.data as any;
+    expect(d('S').existing).toEqual({ cls: 'GFS', modify: true });
+    expect(d('S').kindDefault).toBe(false);
+    expect(d('A').existing).toBeNull();
+  });
+});
+
+import { isPlaceholderId as _isPh, pageIdFromClass as _fromCls } from '../src/renderer/src/lib/specEdit';
+describe('pageIdFromClass', () => {
+  it('去 GF 前缀和 ViewController/Controller/VC 后缀', () => {
+    expect(_fromCls('GFNoteSheetVC')).toBe('NoteSheet');
+    expect(_fromCls('GFOrderViewController')).toBe('Order');
+    expect(_fromCls('GFOrderController')).toBe('Order');
+    expect(_fromCls('Settings')).toBe('Settings');
+    expect(_fromCls('GFGFFoo')).toBe('GFFoo');
+  });
+  it('空或不合法返回空串', () => {
+    expect(_fromCls('GFVC')).toBe('');
+    expect(_fromCls('VC')).toBe('');
+    expect(_fromCls('GF1')).toBe('GF1');
+    expect(_fromCls('')).toBe('');
+  });
+  it('冲突加数字后缀', () => {
+    expect(_fromCls('GFNoteVC', ['Note'])).toBe('Note2');
+    expect(_fromCls('GFNoteVC', ['Note', 'Note2'])).toBe('Note3');
+  });
+  it('占位名判断', () => {
+    expect(_isPh('Page12')).toBe(true);
+    expect(_isPh('PageA')).toBe(false);
+    expect(_isPh('NoteList')).toBe(false);
+  });
+});
+
+describe('手动新建空白页', () => {
+  it('blankScreen 不写 title / draft；id 取唯一的 PageN', () => {
+    const s = blankScreen('Page1');
+    expect(s.id).toBe('Page1');
+    expect('draft' in s).toBe(false);
+    expect('title' in s).toBe(false);
+    expect(s.kind).toBe('swiftui');
+    expect(uniqueId(['Page1', 'Page2'], 'Page')).toBe('Page3');
+  });
+  it('追加到 screens 且不带 draft 字段', () => {
+    const spec = { version: 1, screens: [{ id: 'Page1', kind: 'swiftui', draft: 'drafts/Page1.png' }] } as unknown as Spec;
+    const patches = addScreenPatches(spec, blankScreen('Page2'));
+    const v = (patches[0] as { value: unknown }).value as Record<string, unknown>;
+    expect(patches).toHaveLength(1);
+    expect(v.id).toBe('Page2');
+    expect('draft' in v).toBe(false);
+  });
+});
+
+describe('页面的多种展示（variant_of）', () => {
+  const base = [
+    'version: 1',
+    'module: { name: m, repo: /x, dir: d, prefix: P, entries: [{ from: X, to: A }] }',
+    'screens:',
+    '  - { id: A, kind: swiftui, draft: drafts/A.png }  # 主页面前的页',
+    '  - { id: ScanResult, kind: swiftui, draft: drafts/S.png, existing: { file: f.swift, class: C, change: none } }',
+    '  - { id: Page9, kind: swiftui, draft: drafts/Page9.png, note: 图 9 }',
+    '  - { id: Page10, variant_of: ScanResult, when: 已领够, draft: drafts/Page10.png }',
+    'links:',
+    '  - { from: A, trigger: 扫码, action: push, to: ScanResult }',
+    '  - { from: A, trigger: 扫码（已领够）, action: push, to: Page10 }',
+    '  - { from: Page10, trigger: 点返回, action: pop }',
+    '',
+  ].join('\n');
+  const spec = P(base);
+
+  it('setVariantPatches：写 variant_of，同时去掉 existing；注释不丢', () => {
+    const out = P(run(base, setVariantPatches(spec, 'ScanResult', 'A')));
+    const s = out.screens.find((x) => x.id === 'ScanResult')!;
+    expect(s.variant_of).toBe('A');
+    expect(s.existing).toBeUndefined();
+    expect(comments(run(base, setVariantPatches(spec, 'Page9', 'ScanResult')))).toBe(comments(base));
+  });
+  it('setVariantPatches：主页面传空串 = 只切到展示模式', () => {
+    const out = P(run(base, setVariantPatches(spec, 'Page9', '')));
+    expect(out.screens.find((x) => x.id === 'Page9')!.variant_of).toBe('');
+    expect(isVariant(out.screens.find((x) => x.id === 'Page9'))).toBe(true);
+  });
+  it('clearVariantPatches：只删 variant_of / when，其余字段不动', () => {
+    const out = P(run(base, clearVariantPatches(spec, 'Page10')));
+    const s = out.screens.find((x) => x.id === 'Page10')!;
+    expect(s).toEqual({ id: 'Page10', draft: 'drafts/Page10.png' });
+    expect(clearVariantPatches(spec, 'A')).toEqual([]);
+  });
+  it('variantIdFor：<主页面>V2、V3…，避开已有名；主页面名不合法给空', () => {
+    expect(variantIdFor('ScanResult', ['ScanResult'])).toBe('ScanResultV2');
+    expect(variantIdFor('ScanResult', ['ScanResultV2', 'ScanResultV3'])).toBe('ScanResultV4');
+    expect(variantIdFor('扫码', [])).toBe('');
+  });
+  it('variantIdsOf / removalGroup', () => {
+    expect(variantIdsOf(spec, 'ScanResult')).toEqual(['Page10']);
+    expect(removalGroup(spec, 'ScanResult')).toEqual(['ScanResult', 'Page10']);
+    expect(variantIdsOf(spec, 'A')).toEqual([]);
+  });
+  it('改主页面名：展示页的 variant_of 跟着改，连线和 existing 不丢', () => {
+    const out = P(run(base, renameScreenPatches(spec, 'ScanResult', 'Scan')));
+    expect(out.screens.find((x) => x.id === 'Page10')!.variant_of).toBe('Scan');
+    expect(out.links![0].to).toBe('Scan');
+  });
+  it('删主页面：展示页、两边的连线一起删；删展示页只删它自己', () => {
+    const info = removeScreenInfo(spec, 'ScanResult');
+    expect(info).toEqual({ links: 3, entries: 0, variants: 1 });
+    const out = P(run(base, removeScreenPatches(spec, 'ScanResult')));
+    expect(out.screens.map((s) => s.id)).toEqual(['A', 'Page9']);
+    expect(out.links).toEqual([]);
+    const o2 = P(run(base, removeScreenPatches(spec, 'Page10')));
+    expect(o2.screens.map((s) => s.id)).toEqual(['A', 'ScanResult', 'Page9']);
+    expect(o2.links).toHaveLength(1);
+    expect(removeScreenInfo(spec, 'Page10').variants).toBe(0);
   });
 });

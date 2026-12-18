@@ -129,7 +129,7 @@ watch(() => store.ui.todoOpen, () => { void place(); });
 watch(() => store.viewport, () => { void place(); });
 watch(() => store.rev, () => { void place(); });
 // 起点页 / 终点页被画布平移后再对一次位置
-watch(() => store.ui.reveal?.tick, () => { setTimeout(() => { void place(); }, 300); });
+watch(() => store.ui.reveal?.tick, () => { setTimeout(() => { void place(); }, 450); });
 </script>
 
 <template>

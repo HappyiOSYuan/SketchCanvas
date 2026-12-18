@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { growHooks } from '../lib/growFrom';
+const modalGrow = growHooks({ target: '.modal' });
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { RecentEntry } from '../../../shared/api';
 import DirPicker from '../components/DirPicker.vue';
 import ConfirmModal from '../components/ConfirmModal.vue';
 import Icon from '../components/Icon.vue';
+import Toast from '../components/Toast.vue';
 import { flash, openDir, params, store } from '../store';
 import { openPdfImport, pdfImport } from '../lib/pdfImport';
 import { pdfBatchGroup } from '../lib/recentBatch';
@@ -74,6 +77,15 @@ function toggleMenu(r: RecentEntry, ev: MouseEvent) {
   menu.value = { r, x: Math.max(8, Math.min(b.right - 168, window.innerWidth - 176)), y: Math.min(b.bottom + 4, window.innerHeight - 90) };
 }
 function closeMenu() { menu.value = null; }
+/** 移除一行：离场项先固定成当前的位置和大小再脱离网格，其余卡片才能平滑补位 */
+function pinLeaving(el: Element) {
+  const e = el as HTMLElement;
+  e.style.position = 'absolute';
+  e.style.left = `${e.offsetLeft}px`;
+  e.style.top = `${e.offsetTop}px`;
+  e.style.width = `${e.offsetWidth}px`;
+  e.style.height = `${e.offsetHeight}px`;
+}
 function onDocDown(e: MouseEvent) {
   if (menu.value && !(e.target as HTMLElement).closest('.row-menu, .more-btn')) closeMenu();
 }
@@ -333,7 +345,7 @@ function when(t: number): string {
             </div>
           </div>
           <div v-if="!recent.length" class="empty-recent">还没有打开过需求包</div>
-          <div class="b-recent-grid">
+          <TransitionGroup tag="div" name="recent-list" class="b-recent-grid" @before-leave="pinLeaving">
             <div v-for="r in batch.rest" :key="r.path" class="row-item">
               <button class="row-btn" :class="{ gone: r.exists === false }" :disabled="r.exists === false" :title="r.path" @click="openDir(r.path)">
                 <div class="r1">
@@ -347,7 +359,7 @@ function when(t: number): string {
               </button>
               <button class="btn sm more-btn" title="更多" aria-label="更多" @click="toggleMenu(r, $event)"><Icon name="more-horizontal" /></button>
             </div>
-          </div>
+          </TransitionGroup>
         </div>
       </section>
     </div>
@@ -365,13 +377,15 @@ function when(t: number): string {
       </div>
     </div>
   </div>
-  <div v-if="menu" class="menu row-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" role="menu">
-    <button role="menuitem" @click="removeFromList(menu.r)"><Icon name="x" />从列表移除</button>
-    <button role="menuitem" class="danger" :disabled="menu.r.exists === false" :title="menu.r.exists === false ? '文件夹已不存在' : ''" @click="askTrash(menu.r)"><Icon name="trash-2" />删除需求包…</button>
-  </div>
+  <Transition name="menu-pop">
+    <div v-if="menu" class="menu row-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" role="menu">
+      <button role="menuitem" @click="removeFromList(menu.r)"><Icon name="x" />从列表移除</button>
+      <button role="menuitem" class="danger" :disabled="menu.r.exists === false" :title="menu.r.exists === false ? '文件夹已不存在' : ''" @click="askTrash(menu.r)"><Icon name="trash-2" />删除需求包…</button>
+    </div>
+  </Transition>
   <ConfirmModal />
-  <div v-if="store.toast" class="toast">{{ store.toast }}</div>
-  <Transition name="modal">
+  <Toast />
+  <Transition :css="false" v-bind="modalGrow">
     <DirPicker v-if="picking" :repo="repo" :initial="dir" @close="picking = false" @pick="(r) => { dirOverride = r; picking = false; }" />
   </Transition>
 </template>
@@ -441,11 +455,12 @@ function when(t: number): string {
 
 .b-open-card { flex: 1; min-height: 240px; display: flex; flex-direction: column; padding: 16px 22px 18px; }
 .b-open-body { flex: 1; min-height: 0; overflow-y: auto; }
-.b-recent-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.b-recent-grid { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .b-recent-grid .row-btn { margin-bottom: 0; min-width: 0; padding-right: 44px; }
 .row-item { position: relative; min-width: 0; }
 .more-btn { flex: none; width: 26px; padding: 0; justify-content: center; }
 .row-item .more-btn { position: absolute; top: 7px; right: 8px; border-color: transparent; background: transparent; }
+.row-item .more-btn { transition: opacity var(--motion-instant) var(--ease-std), background-color var(--motion-instant) var(--ease-std), border-color var(--motion-instant) var(--ease-std); }
 .row-item .more-btn:hover { background: var(--bg-subtle); border-color: var(--border-base); }
 .row-menu { position: fixed; right: auto; z-index: 70; min-width: 168px; width: max-content; }
 .row-menu button:disabled { opacity: 0.4; cursor: default; }

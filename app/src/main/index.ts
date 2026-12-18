@@ -21,7 +21,7 @@ import { atomicWrite } from './atomic';
 import { addRecent, checkTrashable, listRecent, readRecent, removeRecent } from './recent';
 import { forgetPending } from './pending';
 import { runShots } from './shot';
-import { listTrunkDirs } from './trunkTree';
+import { listTrunkDirs, listTrunkFiles, listTrunkPickDirs, readTrunkClasses } from './trunkTree';
 
 const isShot = process.argv.includes('--shot');
 if (isShot) app.setPath('userData', mkdtempSync(join(tmpdir(), 'sa-shot-')));
@@ -56,6 +56,9 @@ function watchSpec(dir: string, wc: Electron.WebContents) {
 import { commitSave, discardAll, discardUnsaved, inboxDoneOf, markInboxDone, renameTracked, writeTracked } from './pending';
 let dirty = false;
 let forceClose = false;
+/** 红绿灯按钮左上角位置（按钮直径约 14）：开始页默认；画布里对齐浮岛中线（12 + 38/2 − 7 = 24） */
+const TRAFFIC_DEFAULT = { x: 20, y: 18 };
+const TRAFFIC_CANVAS = { x: 20, y: 24 };
 /** 拼图缩成宽 320 的 PNG（开始页缩略图） */
 const thumbOf = (png: Uint8Array): Uint8Array | null => {
   const img = nativeImage.createFromBuffer(Buffer.from(png));
@@ -76,7 +79,7 @@ export function createWindow(opts: { width?: number; height?: number; show?: boo
     ...(app.isPackaged ? {} : { icon: join(__dirname, '../../build/icon.png') }),
     backgroundColor: opts.query?.['splash'] === '1' ? '#0A57C2' : '#F7F7F5',
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 20, y: 18 },
+    trafficLightPosition: TRAFFIC_DEFAULT,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -241,6 +244,9 @@ function registerIpc() {
   ipcMain.handle('recent:thumb', (_e, dir: string) => readThumb(dir));
   ipcMain.handle('trunk:check', (_e, repo: string) => checkRepo(repo));
   ipcMain.handle('trunk:listDirs', (_e, repo: string, rel: string) => listTrunkDirs(repo, rel));
+  ipcMain.handle('trunk:listPickDirs', (_e, repo: string, rel: string) => listTrunkPickDirs(repo, rel));
+  ipcMain.handle('trunk:listFiles', (_e, repo: string, rel: string) => listTrunkFiles(repo, rel));
+  ipcMain.handle('trunk:readClasses', (_e, repo: string, rel: string) => readTrunkClasses(repo, rel));
   ipcMain.handle('pkg:save', (_e, dir: string, canvas: CanvasFile, specText: string | null): SaveResult => {
     if (isShot) return { ok: false, message: '截图模式只读' };
     try {
@@ -293,6 +299,10 @@ function registerIpc() {
   });
   ipcMain.handle('shell:reveal', (_e, p: string) => shell.showItemInFolder(p));
   ipcMain.handle('shell:openInEditor', (_e, p: string) => shell.openPath(p));
+  // 红绿灯按钮的位置跟着顶栏走：画布顶栏是浮岛（top 12、高 38，中线 31），开始页顶栏更矮，保持默认
+  ipcMain.handle('win:setTrafficLights', (e, mode: 'canvas' | 'default') => {
+    BrowserWindow.fromWebContents(e.sender)?.setWindowButtonPosition(mode === 'canvas' ? TRAFFIC_CANVAS : TRAFFIC_DEFAULT);
+  });
   ipcMain.handle('win:setDirty', (e, d: boolean, title: string) => {
     dirty = d;
     const win = BrowserWindow.fromWebContents(e.sender);

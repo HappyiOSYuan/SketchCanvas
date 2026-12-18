@@ -3,15 +3,20 @@ import { portKeyOfLink, screenPorts } from './branches';
 import type { PortInfo } from './branches';
 import { LABEL_H, curve, labelWidth, normalAt, nudgeLabel, pathOf, pointAt } from './geometry';
 import type { Curve, Pt, Side } from './geometry';
+import { CARD_H, CARD_W, screenHeight } from './draftSize';
 import { layoutWithGrid } from './layout';
 import type { LayoutEdge, Positions } from './layout';
 
-export const PAGE_W = 150;
-export const PAGE_H = 176;
+/** 卡宽固定；PAGE_H 是缺省卡高（没有草稿图 / 还没拿到图片尺寸时用），真实卡高见 pageHeights */
+export const PAGE_W = CARD_W;
+export const PAGE_H = CARD_H;
 export const ENTRY_W = 184;
 export const ENTRY_H = 60;
 export const FLOW_PAD = 30;
 export const FLOW_HEAD = 38;
+/** 「多种展示」分组框：比流程框紧一圈，嵌在流程框里不重合 */
+export const VARIANT_PAD = 16;
+export const VARIANT_HEAD = 26;
 /** 页面卡右侧分支端口：第一行距卡片顶、每行高度、离卡片右边缘的间距 */
 export const PORT_TOP = 30;
 export const PORT_H = 17;
@@ -29,6 +34,8 @@ export interface PageData {
   errors: number;
   warns: number;
   draftState: 'ok' | 'none' | 'missing';
+  /** draft: none（用户声明本页无草稿图）；false 且 draftState 为 none = 还没有草稿图 */
+  draftDeclaredNone: boolean;
   draftRel: string | null;
   /** screen.dir ≠ module.dir 时的目录末段 */
   dirTag: string | null;
@@ -38,8 +45,14 @@ export interface PageData {
   ports: PortInfo[];
   /** kind 还是新建时的默认值、没确认过 */
   kindDefault: boolean;
+  /** 工程里已有的页面：类名和是否要改；新建页面为 null */
+  existing: { cls: string; modify: boolean } | null;
   /** 附图张数 */
   attachCount: number;
+  /** 某页的另一种展示：主页面 id（还没选为空串）和 when；普通页为 null */
+  variant: { of: string; when: string } | null;
+  /** 卡片高度（随草稿图宽高比变化，见 draftSize.ts） */
+  height: number;
 }
 export interface EntryData { from: string; trigger: string }
 
@@ -59,6 +72,10 @@ export interface EdgeData {
   action: string;
   /** 同一对页面之间第几条，用来把重叠的线错开 */
   lane: number;
+  /** 同一对页面之间 ≥2 条线时分配的颜色；单独一条为 null（保持灰 / 条件蓝） */
+  color: string | null;
+  /** 曲线中点沿法线的偏移（画布像素，见 geometry.curve 的 bend）；单独一条为 0 */
+  bend: number;
   /** 标签落在曲线上的位置（0–1），同一起点的出线交错摆放避免标签互撞 */
   labelT: number;
   /** 标签在画布坐标里的矩形（避让计算的结果，测试用）；没有标签时为 null */
@@ -74,10 +91,15 @@ export interface EdgeData {
   linkIndex: number | null;
   /** 多个起点以同一 action 回到同一目标时合成的束线 */
   bundle: BundleInfo | null;
+  /** 没写 to 的 pop / dismiss，按「谁 push / present 进来」推断出的返回线 */
+  inferred: boolean;
   /** 同一起点、同一侧的出线条数（≥ FAN_MIN 时出线点沿卡片高度展开） */
   fanN: number;
   /** 展开后这条线的出线点相对卡片中线的纵向偏移（没展开为 0） */
   fanDy: number;
+  /** 同一对页面多条线：两端点各自的纵向错开（和 bend 同侧，免得端点和箭头挤在一点）；端口出线的起点为 0 */
+  pairDyS: number;
+  pairDyT: number;
 }
 export interface BundleInfo {
   items: { linkIndex: number; from: string; trigger: string; when: string }[];
@@ -94,9 +116,55 @@ export interface GraphEdge {
   data: EdgeData;
 }
 
-export interface FlowBox { id: string; name: string; x: number; y: number; w: number; h: number }
+export interface FlowBox {
+  id: string; name: string; x: number; y: number; w: number; h: number;
+  /** 'variants' = 主页面 + 它的各种展示的分组框（name 是主页面，count 是展示种数含主页面） */
+  kind?: 'variants';
+  count?: number;
+}
+
+/** 同一对页面之间多条线时按序取的颜色（超出循环） */
+export const PAIR_PALETTE = ['#0066CC', '#7A5AF8', '#0E9384', '#DC6803', '#DD2590'];
+export const PAIR_SPACING = 28;
+
+export interface PairItem { id: string; source: string; target: string }
+export interface PairStyle { color: string; bend: number; index: number; count: number }
+
+/**
+ * 按「无序页面对」给连线分组（A-B 与 B-A 同组）；组内 ≥2 条时按输入顺序分配颜色和法向偏移。
+ * 偏移是相对「id 较小的页面 → 较大的页面」这一固定方向的物理位置，反向的线取反，
+ * 所以去和回在两侧、不重叠。调用方只传普通连线（不含入口边、束线、自环）。
+ */
+export function pairStyles(items: PairItem[]): Map<string, PairStyle> {
+  const groups = new Map<string, PairItem[]>();
+  for (const it of items) {
+    if (it.source === it.target) continue;
+    const k = [it.source, it.target].sort().join('\u0000');
+    groups.set(k, [...(groups.get(k) ?? []), it]);
+  }
+  const out = new Map<string, PairStyle>();
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    g.forEach((it, i) => {
+      const physical = (i - (g.length - 1) / 2) * PAIR_SPACING;
+      out.set(it.id, { color: PAIR_PALETTE[i % PAIR_PALETTE.length], bend: it.source < it.target ? physical : -physical, index: i, count: g.length });
+    });
+  }
+  return out;
+}
 
 const RETURN_ACTIONS = new Set(['popTo', 'pop', 'dismiss']);
+/** 没写 to 的 pop / dismiss：推断返回目标 = 以 push（pop）/ present（dismiss）进入本页的起点页（去重，排除自己） */
+export function inferReturnTargets(links: unknown[], ids: Set<string>, l: { from: string; to?: unknown; action: string }): string[] {
+  const fwd = l.action === 'pop' ? 'push' : l.action === 'dismiss' ? 'present' : null;
+  if (!fwd || (typeof l.to === 'string' && ids.has(l.to))) return [];
+  const out: string[] = [];
+  for (const x of links) {
+    if (!isObj(x) || x.action !== fwd || x.to !== l.from || typeof x.from !== 'string' || x.from === l.from || !ids.has(x.from)) continue;
+    if (!out.includes(x.from)) out.push(x.from);
+  }
+  return out;
+}
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
@@ -178,8 +246,9 @@ export function buildGraph(spec: Spec, canvas: CanvasFile, opts: BuildOptions): 
   const moduleDir = typeof spec.module?.dir === 'string' ? spec.module.dir : '';
   const doc = opts.doc ?? null;
 
+  const hs = pageHeights(spec, opts.draftMissing);
   const layoutNodes = [
-    ...screens.map((s) => ({ id: s.id, w: PAGE_W, h: PAGE_H })),
+    ...screens.map((s) => ({ id: s.id, w: PAGE_W, h: hs.get(s.id) ?? PAGE_H })),
     ...entries.map((_, i) => ({ id: entryNodeId(i), w: ENTRY_W, h: ENTRY_H })),
   ];
   const f = forwardEdges(spec);
@@ -196,9 +265,10 @@ export function buildGraph(spec: Spec, canvas: CanvasFile, opts: BuildOptions): 
   const count = (id: string, level: Finding['level']) => opts.findings.filter((x) => x.screen === id && x.level === level).length;
   const nodes: GraphNode[] = [];
   for (const s of screens) {
+    const isEx = typeof s.existing === 'object' && s.existing !== null;
     const draftNone = typeof s.draft !== 'string' || s.draft === 'none' || s.draft === '';
     const chips: Chip[] = links
-      .filter((l) => l.from === s.id && !(typeof l.to === 'string' && ids.has(l.to)) && ['stay', 'pop', 'dismiss'].includes(l.action))
+      .filter((l) => l.from === s.id && !(typeof l.to === 'string' && ids.has(l.to)) && ['stay', 'pop', 'dismiss'].includes(l.action) && inferReturnTargets(links, ids, l).length === 0)
       .map((l) => ({ action: l.action, text: (typeof l.when === 'string' && l.when.trim() ? l.when : l.trigger) ?? '' }));
     const data: PageData = {
       id: s.id,
@@ -207,14 +277,18 @@ export function buildGraph(spec: Spec, canvas: CanvasFile, opts: BuildOptions): 
       errors: count(s.id, 'error'),
       warns: count(s.id, 'warn'),
       draftState: draftNone ? 'none' : opts.draftMissing.has(s.id) ? 'missing' : 'ok',
+      draftDeclaredNone: s.draft === 'none',
       draftRel: draftNone ? null : String(s.draft),
       dirTag: typeof s.dir === 'string' && s.dir !== moduleDir ? lastSegment(s.dir) : null,
       chips,
       ports: screenPorts(s, links, doc, { card: true }),
-      kindDefault: opts.kindDefault?.has(s.id) ?? false,
+      kindDefault: !isEx && typeof s.variant_of !== 'string' && (opts.kindDefault?.has(s.id) ?? false),
+      existing: isEx ? { cls: String((s.existing as { class?: unknown }).class ?? ''), modify: (s.existing as { change?: unknown }).change === 'modify' } : null,
       attachCount: Array.isArray(s.attachments) ? s.attachments.length : 0,
+      variant: typeof s.variant_of === 'string' ? { of: s.variant_of, when: typeof s.when === 'string' ? s.when : '' } : null,
+      height: hs.get(s.id) ?? PAGE_H,
     };
-    nodes.push({ id: s.id, type: 'page', position: positions[s.id], width: PAGE_W, height: PAGE_H, data });
+    nodes.push({ id: s.id, type: 'page', position: positions[s.id], width: PAGE_W, height: hs.get(s.id) ?? PAGE_H, data });
   }
   entries.forEach((e, i) => {
     nodes.push({ id: entryNodeId(i), type: 'entry', position: positions[entryNodeId(i)], width: ENTRY_W, height: ENTRY_H, data: { from: String(e.from ?? ''), trigger: String(e.trigger ?? '') } satisfies EntryData });
@@ -225,7 +299,17 @@ export function buildGraph(spec: Spec, canvas: CanvasFile, opts: BuildOptions): 
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
-const dimsOf = (id: string) => (id.startsWith('entry:') ? { w: ENTRY_W, h: ENTRY_H } : { w: PAGE_W, h: PAGE_H });
+/** 每个页面的卡高：有草稿图且缓存了宽高比用真实比例，否则 PAGE_H；draftMissing 里的页面按缺省高度 */
+export function pageHeights(spec: Spec, missing?: Set<string>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const s of arr<Spec['screens'][number]>(spec.screens)) {
+    if (isObj(s) && typeof s.id === 'string') out.set(s.id, screenHeight(s, !missing?.has(s.id)));
+  }
+  return out;
+}
+const dimsFn = (hs: Map<string, number>) => (id: string) => (id.startsWith('entry:') ? { w: ENTRY_W, h: ENTRY_H } : { w: PAGE_W, h: hs.get(id) ?? PAGE_H });
+/** 同一对页面多条线：端点纵向错开 = bend × 这个系数（28px 间距 → 端点相距约 17px，箭头不叠） */
+const PAIR_END_K = 0.6;
 const laneDy = (lane: number) => (lane === 0 ? 0 : (lane % 2 ? 1 : -1) * Math.ceil(lane / 2) * 22);
 
 const LABEL_TS = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
@@ -233,6 +317,8 @@ const LABEL_TS = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
 interface RawEdge {
   id: string; source: string; target: string; sourceHandle: string; targetHandle: string;
   data: EdgeData; sourcePt: Pt; sourceSide: Side; targetPt: Pt; targetSide: Side;
+  /** 已叠进两端点的 lane 纵向偏移（端口出线的起点不含） */
+  ldySource: number; ldyTarget: number;
 }
 
 /**
@@ -248,10 +334,11 @@ export function buildEdges(spec: Spec, positions: Positions, opts: { doc?: ApiDo
   const portsOf = new Map(screens.map((s) => [s.id, screenPorts(s, links.filter(isObj), opts.doc ?? null, { card: true })]));
   const f = forwardEdges(spec);
   const depth = layerDepth(f.nodeIds, f.roots, layerEdges(f.nodeIds, f.roots, f.edges));
+  const dimsOf = dimsFn(pageHeights(spec));
   const lanes = new Map<string, number>();
   const raws: RawEdge[] = [];
 
-  const add = (id: string, source: string, target: string, linkPort: string | null, data: Omit<EdgeData, 'lane' | 'labelT' | 'labelRect' | 'labelOff' | 'labelDot' | 'fanN' | 'fanDy'>) => {
+  const add = (id: string, source: string, target: string, linkPort: string | null, data: Omit<EdgeData, 'lane' | 'labelT' | 'labelRect' | 'labelOff' | 'labelDot' | 'fanN' | 'fanDy' | 'color' | 'bend' | 'pairDyS' | 'pairDyT'>) => {
     const key = [source, target].sort().join('|');
     const lane = lanes.get(key) ?? 0;
     lanes.set(key, lane + 1);
@@ -277,14 +364,25 @@ export function buildEdges(spec: Spec, positions: Positions, opts: { doc?: ApiDo
     const targetPt: Pt = back ? { x: tp.x + td.w, y: tp.y + td.h / 2 + dy } : { x: tp.x, y: tp.y + td.h / 2 + dy };
     raws.push({
       id, source, target, sourceHandle, targetHandle: back ? 't-right' : 't-left',
-      data: { ...data, lane, labelT: 0.5, labelRect: null, labelOff: { x: 0, y: 0 }, labelDot: false, fanN: 1, fanDy: 0 }, sourcePt, sourceSide, targetPt, targetSide: back ? 'right' : 'left',
+      data: { ...data, lane, labelT: 0.5, labelRect: null, labelOff: { x: 0, y: 0 }, labelDot: false, fanN: 1, fanDy: 0, color: null, bend: 0, pairDyS: 0, pairDyT: 0 }, sourcePt, sourceSide, targetPt, targetSide: back ? 'right' : 'left',
+      ldySource: sourceHandle.startsWith('p:') ? 0 : dy, ldyTarget: dy,
     });
   };
 
   entries.forEach((e, i) => {
-    if (typeof e.to === 'string' && ids.has(e.to)) add(`entry-edge:${i}`, entryNodeId(i), e.to, null, { label: '', dashed: false, conditional: false, action: 'entry', entry: true, ret: false, linkIndex: null, bundle: null });
+    if (typeof e.to === 'string' && ids.has(e.to)) add(`entry-edge:${i}`, entryNodeId(i), e.to, null, { label: '', dashed: false, conditional: false, action: 'entry', entry: true, ret: false, linkIndex: null, bundle: null, inferred: false });
   });
   links.forEach((l, i) => {
+    if (isObj(l) && ids.has(l.from)) {
+      const inf = inferReturnTargets(links, ids, l);
+      inf.forEach((t, k) => {
+        add(k === 0 ? `link:${i}` : `link:${i}~${k}`, l.from, t, portKeyOfLink(l, portsOf.get(l.from) ?? []), {
+          label: linkLabel(l), dashed: true, conditional: typeof l.when === 'string' && l.when.trim() !== '', action: l.action,
+          entry: false, ret: true, linkIndex: i, bundle: null, inferred: true,
+        });
+      });
+      if (inf.length) return;
+    }
     if (!isObj(l) || !ids.has(l.from) || typeof l.to !== 'string' || !ids.has(l.to) || l.from === l.to) return;
     const ret = RETURN_ACTIONS.has(l.action) || (depth.get(l.to) ?? 0) < (depth.get(l.from) ?? 0);
     add(`link:${i}`, l.from, l.to, portKeyOfLink(l, portsOf.get(l.from) ?? []), {
@@ -296,6 +394,7 @@ export function buildEdges(spec: Spec, positions: Positions, opts: { doc?: ApiDo
       ret,
       linkIndex: i,
       bundle: null,
+      inferred: false,
     });
   });
 
@@ -333,6 +432,22 @@ export function buildEdges(spec: Spec, positions: Positions, opts: { doc?: ApiDo
   }
   const all = [...raws.filter((r) => !drop.has(r.id)), ...bundles];
 
+  // 同一对页面之间多条线：分配颜色和法向偏移；这样的线不再用 lane 的端点纵向错开
+  const styles = pairStyles(all.filter((r) => !r.data.entry && !r.data.bundle).map((r) => ({ id: r.id, source: r.source, target: r.target })));
+  for (const r of all) {
+    const st = styles.get(r.id);
+    if (!st) continue;
+    r.data.color = st.color;
+    r.data.bend = st.bend;
+    // 端点也沿 bend 同侧纵向错开：bend 正向的法线 y 分量 = −sign(dx)，所以 y 偏移取 −sign(dx)·bend
+    const shift = Math.round(-Math.sign(r.targetPt.x - r.sourcePt.x || 1) * st.bend * PAIR_END_K);
+    r.data.pairDyS = r.sourceHandle.startsWith('p:') ? 0 : shift;
+    r.data.pairDyT = shift;
+    r.sourcePt = { x: r.sourcePt.x, y: r.sourcePt.y - r.ldySource + r.data.pairDyS };
+    r.targetPt = { x: r.targetPt.x, y: r.targetPt.y - r.ldyTarget + r.data.pairDyT };
+    r.data.lane = 0;
+  }
+
   // 密集出线：同一起点同一侧的普通出线（不含分支端口线）≥ FAN_MIN 条时，出线点沿卡片高度等距展开
   const fans = new Map<string, RawEdge[]>();
   for (const r of all) {
@@ -365,7 +480,7 @@ export function buildEdges(spec: Spec, positions: Positions, opts: { doc?: ApiDo
   const order = [...all.filter((r) => !r.data.ret), ...all.filter((r) => r.data.ret)];
   for (const r of order) {
     if (!r.data.label || r.data.bundle) continue;
-    const c: Curve = curve(r.sourcePt, r.sourceSide, r.targetPt, r.targetSide);
+    const c: Curve = curve(r.sourcePt, r.sourceSide, r.targetPt, r.targetSide, r.data.bend);
     const w = labelWidth(r.data.label);
     let best = { t: 0.5, score: Infinity, rect: { x: 0, y: 0, w, h: LABEL_H } as Rect };
     // 密集出线：标签奇偶交替落在曲线 36% / 64% 处，错落排布
@@ -399,6 +514,8 @@ export { pathOf };
 /** 每个 flow 一个背景分组框：框住它的所有页面卡，上方留出标题条。 */
 export function flowBoxes(spec: Spec, positions: Positions): FlowBox[] {
   const out: FlowBox[] = [];
+  const hs = pageHeights(spec);
+  const bottom = (id: string) => positions[id].y + (hs.get(id) ?? PAGE_H);
   for (const f of arr<NonNullable<Spec['flows']>[number]>(spec.flows)) {
     const members = arr<string>(f?.screens).filter((id) => positions[id]);
     if (!members.length) continue;
@@ -407,8 +524,27 @@ export function flowBoxes(spec: Spec, positions: Positions): FlowBox[] {
     const x0 = Math.min(...xs) - FLOW_PAD;
     const y0 = Math.min(...ys) - FLOW_PAD - FLOW_HEAD;
     const x1 = Math.max(...xs) + PAGE_W + FLOW_PAD;
-    const y1 = Math.max(...ys) + PAGE_H + FLOW_PAD;
+    const y1 = Math.max(...members.map(bottom)) + FLOW_PAD;
     out.push({ id: `flow:${f.id}`, name: f.name ?? f.id, x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+  }
+  // 主页面 + 它的所有展示页圈在一起（至少有一张展示页、且有位置才画）
+  const screens = arr<Spec['screens'][number]>(spec.screens).filter((s) => isObj(s) && typeof s.id === 'string');
+  const mains = new Map<string, string[]>();
+  for (const s of screens) {
+    if (typeof s.variant_of !== 'string' || !s.variant_of || s.variant_of === s.id) continue;
+    mains.set(s.variant_of, [...(mains.get(s.variant_of) ?? []), s.id]);
+  }
+  for (const [main, vs] of mains) {
+    if (!screens.some((s) => s.id === main && typeof s.variant_of !== 'string')) continue;
+    const members = [main, ...vs].filter((id) => positions[id]);
+    if (members.length < 2) continue;
+    const xs = members.map((id) => positions[id].x);
+    const ys = members.map((id) => positions[id].y);
+    const x0 = Math.min(...xs) - VARIANT_PAD;
+    const y0 = Math.min(...ys) - VARIANT_PAD - VARIANT_HEAD;
+    const x1 = Math.max(...xs) + PAGE_W + VARIANT_PAD;
+    const y1 = Math.max(...members.map(bottom)) + VARIANT_PAD;
+    out.push({ id: `variants:${main}`, name: main, kind: 'variants', count: vs.length + 1, x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
   }
   return out;
 }

@@ -54,7 +54,7 @@ const listFor = (k: 'code' | 'accept') => (k === 'code' ? codeExtra.value : acce
       <div class="td-sum">
         <template v-for="k in ['code', 'accept'] as const" :key="k">
           <button class="td-sumrow" :aria-expanded="open === k" @click="open = open === k ? null : k">
-            <Icon :name="open === k ? 'chevron-down' : 'chevron-right'" />
+            <Icon name="chevron-right" class="chev-r" :class="{ open: open === k }" />
             <span>{{ k === 'code' ? `写代码前 ${codeExtra.length} 项（AI 会在停点 1 问你）` : `验收前 ${acceptExtra.length} 项（AI 会在验收前补）` }}</span>
           </button>
           <div v-if="open === k" class="td-readonly">

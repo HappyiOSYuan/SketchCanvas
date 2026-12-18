@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { growHooks } from '../lib/growFrom';
+const modalGrow = growHooks({ target: '.modal', allowMenu: true });
 import { onMounted, ref } from 'vue';
 import { store } from '../store';
 
@@ -12,6 +14,7 @@ function ok() {
 </script>
 
 <template>
+  <Transition :css="false" v-bind="modalGrow">
   <div v-if="store.ui.confirm" class="modal-mask" @click.self="store.ui.confirm = null" @keydown.esc.stop="store.ui.confirm = null">
     <div class="modal confirm" role="alertdialog" :aria-label="store.ui.confirm.title">
       <header>{{ store.ui.confirm.title }}</header>
@@ -25,4 +28,5 @@ function ok() {
       </footer>
     </div>
   </div>
+  </Transition>
 </template>

@@ -91,6 +91,22 @@ screens:
       - { q: 列表的 pageSize 默认取多少, blocks: [NoteList] }
     note: 自由备注
 
+  # 工程里已有、和别处共用的页面：不新建，类名取 existing.class
+  - id: PickingSheet                 # 画布里的名字，仍要唯一、用于连线；不拿它生成类名
+    existing:
+      file: Modules/领料/GFPickingSheetVC.swift   # .swift / .h / .m，相对 module.repo；画布从工程文件树选，不手打
+      class: GFPickingSheetVC                     # 从文件读出的类名（文件里有多个类时由用户选）
+      change: none                                # none = 只跳转，不改它的代码 | modify = 要改
+    note: …                          # change: modify 时必填：要改什么
+    draft: drafts/PickingSheet.png   # 可选：参考截图
+
+  # 某页的另一种展示：同一个类、同一个文件，只是按条件显示成另一个样子
+  - id: ScanResultNotAvailable       # 画布里的名字，唯一、用于连线；不当类名
+    variant_of: ScanResult           # 主页面（必须是普通页或 existing 页，不能是另一个展示页）
+    when: 扫码接口返回 code=notAvailable   # 什么情况下显示成这样（必填）
+    draft: drafts/Page9.png          # 这种展示的图（必填，规则同普通页，可 none + note）
+    note: 可选，和主页面的差异补充
+
 links:
   - from: NoteList
     trigger: 点击行                  # 按钮名 / 行点击 / 失焦 / 导航栏确定 / 自动
@@ -124,6 +140,17 @@ decisions:                           # 偏离文档 / 清单、口径变更的�
   - { about: countdown, text: 只在第一次保存失败时起算，不按每次保存重置, source: 产品确认 }
 ```
 
+### 工程里已有的页面（`existing`）
+- 有 `existing` 的页面：`kind`、`dir`、`design`、`title` 不要求也不生成；类名 = `existing.class`；不进骨架命令；`apis` 不要求；不检查 `on` / `states` / `messages`；页面 id 不当类名，不报「还是 PageN」。
+- `change: none`：只跳转，执行时一行都不改；`change: modify`：共用页面，`note` 写清要改什么，执行时停点 1 列出要改的文件和改动点，用户确认后才改。
+- 任务计划：骨架命令只列新建页面；另有「工程里已有的页面」一节（id → 类（文件）｜只跳转 / 要改：…）；`plan/screens/<id>.md` 对 none 只写一段说明，对 modify 写改动说明并标「共用页面：停点 1 前不改代码」。
+
+### 某页的另一种展示（`variant_of`）
+- 展示页只允许写：`id`、`variant_of`、`when`、`draft`、`attachments`、`note`、`prompts`、`messages`。`kind` / `dir` / `design` / `title` / `apis` / `states` / `on` / `inputs` / `tests` / `existing` 不写也不检查，全部以主页面为准；类名 = 主页面类名；不进骨架命令，不单独出 `plan/screens/<id>.md`；id 不报「还是 PageN」。
+- 连线可以 `to: <展示页 id>`（含义：跳到主页面，并以这种展示出现），也可以从展示页连出（含义：主页面在这种展示下的出线；主页面的 S04 覆盖、S05 要求都把这些出线算进去）。
+- 任务计划：plan.md 有「多种展示」一节；主页面（或 existing 页）的 screens 文件下有「多种展示」小节：每种一行「<id>：<when>，图 <draft>」，并列出进入这种展示的连线；连线表里指向展示页的连线写成「→ 主页面（以「when」展示）」。生成代码时要求在主页面里按 when 分支显示。
+- 画布上每种展示仍是独立卡片，用虚线框圈在一起。
+
 ### 枚举
 - `screen.kind`：swiftui（SwiftUI 宿主页，新建默认）、form（GFForm）、jlybase（JLYBaseViewController）
 - `link.action`：push、present、pop、popTo、dismiss、stay、replace_root
@@ -151,13 +178,15 @@ decisions:                           # 偏离文档 / 清单、口径变更的�
 | S14 | error | 带 `judge_on_blur` 之类会调接口的输入规则，所在页面必须有对应接口 |
 | S15 | warn | 页面用到的接口，其返回字段里**没在本页 `uses` / `branches` / flows 里出现、也没列进 `unused`** 的，逐个列出（例：「/note/detail.do 返回 id、updateTime 未说明用途」）。`apis[].unused: [字段]` 表示确认不用 |
 | S16 | error | 接口文档入参表里「必填 = 是」的参数，必须出现在该接口的 `params` 里（写清值从哪来） |
+| S17 | error / warn | 工程里已有的页面（`existing`）：`file` / `class` / `change` 缺失、`change` 不是 none / modify → error；`change: modify` 但 `note` 为空 → error；repo 可读时 `file` 不存在 → error，文件里找不到类 → warn（.swift 找 `class` / `struct <class>`；.h / .m 找 `@interface <class> :`，分类和类扩展不算）；`change: none` 的已有页面有出线到新页面 → warn（从已有页面跳到新页面要改它的代码，改为「要改」或删掉连线）；入线（跳到它）正常 |
+| S18 | error / warn | 展示页（`variant_of`）：指向的页面不存在 / 指向自己 / 指向的也是展示页（不允许多层）→ error；`when` 为空 → error；写了不允许的字段（kind、apis、on 等）→ warn「展示页的 X 以主页面为准，这里写了不生效」；展示页的 `draft` 按普通页规则检查（S01）。主页面是 existing 页也允许 |
 
 ### 三道门
 `--gate design|code|accept`，默认 accept（全部）。门之外的规则不报 error，降为 info「留到 <门>」。
 
 | 门 | 用途 | 计 error 的规则 |
 |---|---|---|
-| design | 建模块文件 + 开始设计 | S01、S02、S03、S04、S13（S12 `blocks: all` 照旧升为 error） |
+| design | 建模块文件 + 开始设计 | S01、S02、S03、S04、S13、S17、S18（S12 `blocks: all` 照旧升为 error） |
 | code | 开始写代码 | design 的全部 + S05、S06、S07、S09、S14、S16 |
 | accept | 最终验收前 | code 的全部 + S08 |
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { readCanvas, writeCanvas } from '../src/main/canvas';
 import { createPackage } from '../src/main/create';
 import { openPackage } from '../src/main/project';
-import { listTrunkDirs } from '../src/main/trunkTree';
+import { listTrunkDirs, isHiddenTreeName, listTrunkFiles, listTrunkPickDirs, readTrunkClasses } from '../src/main/trunkTree';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'sa-proj-'));
 
@@ -79,5 +79,58 @@ describe('打开 / 新建需求包', () => {
     expect(listTrunkDirs(repo, 'Modules/B')).toEqual(['sub']);
     expect(listTrunkDirs(repo, 'Other')).toEqual([]);
     expect(listTrunkDirs(repo, 'Modules/../Other')).toEqual([]);
+  });
+
+  it('trunk 文件列表只列 .swift；类名提取；路径越界（.. / 绝对路径 / 符号链接）一律拒绝', () => {
+    const repo = tmp();
+    const outside = tmp();
+    mkdirSync(join(repo, 'Modules', 'A'), { recursive: true });
+    writeFileSync(join(repo, 'Modules', 'A', 'GFOne.swift'), 'final class GFOne: UIViewController {\n  class func make() {}\n}\nstruct GFTwo {}\n');
+    writeFileSync(join(repo, 'Modules', 'A', 'Notes.md'), 'class NotSwift');
+    writeFileSync(join(repo, 'Modules', 'A', '.Hidden.swift'), 'class H {}');
+    writeFileSync(join(repo, 'Secret.swift'), 'class Secret {}');
+    writeFileSync(join(outside, 'Out.swift'), 'class Out {}');
+    symlinkSync(outside, join(repo, 'Modules', 'link'));
+    expect(listTrunkFiles(repo, 'Modules/A')).toEqual(['GFOne.swift']);
+    expect(listTrunkFiles(repo, 'Modules')).toEqual([]);
+    expect(listTrunkFiles(repo, 'Modules/../Modules/A')).toEqual([]);
+    expect(listTrunkFiles(repo, 'Modules/link')).toEqual([]);
+    expect(listTrunkDirs(repo, 'Modules/link')).toEqual([]);
+    expect(readTrunkClasses(repo, 'Modules/A/GFOne.swift')).toEqual(['GFOne', 'GFTwo']);
+    expect(readTrunkClasses(repo, 'Modules/A/Notes.md')).toEqual([]);
+    expect(readTrunkClasses(repo, 'Modules/A/Nope.swift')).toEqual([]);
+    expect(readTrunkClasses(repo, '../' + 'x.swift')).toEqual([]);
+    expect(readTrunkClasses(repo, join(outside, 'Out.swift'))).toEqual([]);
+    expect(readTrunkClasses(repo, 'Modules/link/Out.swift')).toEqual([]);
+    expect(readTrunkClasses(repo, 'Modules/A/../../Secret.swift')).toEqual([]);
+  });
+
+  it('文件选择树从 repo 根开始，根下隐藏非代码项，越界仍拒绝', () => {
+    const repo = tmp();
+    for (const d of ['View', 'Root', 'JLYKit', 'Modules', 'Pods', 'DerivedData', 'build', 'Tools', 'ModuleDocs', 'DesignMockups', '.svn', '_tmp', 'App.xcodeproj', 'App.xcworkspace', 'Assets.xcassets', 'R.bundle', 'zh.lproj']) mkdirSync(join(repo, d));
+    mkdirSync(join(repo, 'View', 'Pods'));
+    writeFileSync(join(repo, 'AppDelegate.swift'), 'class AppDelegate {}');
+    writeFileSync(join(repo, '_Gen.swift'), 'class G {}');
+    expect(listTrunkPickDirs(repo, '')).toEqual(['JLYKit', 'Modules', 'Root', 'View']);
+    expect(listTrunkFiles(repo, '')).toEqual(['AppDelegate.swift']);
+    expect(listTrunkPickDirs(repo, 'View')).toEqual(['Pods']);
+    expect(listTrunkPickDirs(repo, '../x')).toEqual([]);
+    expect(listTrunkPickDirs(repo, 'View/../..')).toEqual([]);
+    expect(listTrunkFiles(repo, '/etc')).toEqual([]);
+    expect(isHiddenTreeName('Pods', true)).toBe(true);
+    expect(isHiddenTreeName('Pods', false)).toBe(false);
+    expect(isHiddenTreeName('X.lproj', true)).toBe(true);
+  });
+
+  it('文件列表含 .h / .m；ObjC 类名按 @interface 提取（跳过分类和类扩展）', () => {
+    const repo = tmp();
+    mkdirSync(join(repo, 'View'), { recursive: true });
+    writeFileSync(join(repo, 'View', 'GFOldVC.h'), '@interface GFOldVC : UIViewController\n@end\n');
+    writeFileSync(join(repo, 'View', 'GFOldVC.m'), '#import "GFOldVC.h"\n@interface GFOldVC ()\n@end\n@interface GFInner : NSObject\n@end\n@interface GFOldVC (Cat)\n@end\n');
+    writeFileSync(join(repo, 'View', 'readme.txt'), 'x');
+    expect(listTrunkFiles(repo, 'View')).toEqual(['GFOldVC.h', 'GFOldVC.m']);
+    expect(readTrunkClasses(repo, 'View/GFOldVC.h')).toEqual(['GFOldVC']);
+    expect(readTrunkClasses(repo, 'View/GFOldVC.m')).toEqual(['GFInner']);
+    expect(readTrunkClasses(repo, 'View/readme.txt')).toEqual([]);
   });
 });

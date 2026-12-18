@@ -31,7 +31,25 @@ export interface Plan { planMd: string; screens: Record<string, string> }
 /** 生成模块骨架的脚本名（在 repo 的 Tools/ 下）；用环境变量 SC_SKELETON_SCRIPT 改成你工程里的脚本。 */
 const GENERATOR = process.env.SC_SKELETON_SCRIPT || 'new_module_swift.sh';
 
-export const className = (spec: Spec, id: string) => `GF${spec.module.prefix}${id}`;
+/** 工程里已有的页面 = 声明了 existing 的页面；类名取 existing.class，其余 GF + prefix + id */
+export const isExistingScreen = (s: Screen | undefined): s is Screen & { existing: NonNullable<Screen['existing']> } =>
+  !!s && typeof s.existing === 'object' && s.existing !== null;
+/** 展示页 = 声明了 variant_of 的页面：某页的另一种展示，不是新类 */
+export const isVariantScreen = (s: Screen | undefined): s is Screen & { variant_of: string } =>
+  !!s && typeof s.variant_of === 'string' && s.variant_of.trim() !== '';
+/** 展示页 → 主页面 id（主页面不存在或本身不是展示页就原样返回） */
+export const mainIdOf = (spec: Spec, id: string): string => {
+  const s = spec.screens.find((x) => x.id === id);
+  return isVariantScreen(s) && spec.screens.some((x) => x.id === s.variant_of) ? s.variant_of : id;
+};
+const variantsOf = (spec: Spec, id: string) => spec.screens.filter((x) => isVariantScreen(x) && x.variant_of === id);
+export const className = (spec: Spec, rawId: string): string => {
+  const id = mainIdOf(spec, rawId);
+  const s = spec.screens.find((x) => x.id === id);
+  return isExistingScreen(s) && s.existing.class ? s.existing.class : `GF${spec.module.prefix}${id}`;
+};
+const changeText = (s: Screen & { existing: NonNullable<Screen['existing']> }) =>
+  s.existing.change === 'modify' ? `要改：${s.note ?? '（未写）'}` : '只跳转';
 const dash = (s: string | undefined) => (s && String(s).trim() !== '' ? s : '无');
 
 function fmt(v: unknown): string {
@@ -59,8 +77,11 @@ function arr<T>(v: unknown): T[] { return Array.isArray(v) ? (v as T[]) : []; }
 
 function apis(s: Screen): ApiRef[] { return Array.isArray(s.apis) ? s.apis : []; }
 
-function linkTarget(l: Link): string {
-  return l.to ? `${l.action} ${l.to}` : l.action;
+function linkTarget(l: Link, spec?: Spec): string {
+  if (!l.to) return l.action;
+  const v = spec?.screens.find((x) => x.id === l.to);
+  if (spec && isVariantScreen(v) && mainIdOf(spec, l.to) !== l.to) return `${l.action} ${v.variant_of}（以「${v.when ?? ''}」展示）`;
+  return `${l.action} ${l.to}`;
 }
 
 function deviationText(d: Link['deviation']): string {
@@ -69,8 +90,8 @@ function deviationText(d: Link['deviation']): string {
   return [d.text, d.reason && `原因：${d.reason}`, d.source && `出处：${d.source}`].filter(Boolean).join('；');
 }
 
-function linkLines(l: Link, indent = ''): string[] {
-  const out = [`${indent}- 触发：${l.trigger}｜条件：${dash(l.when)}｜动作：${linkTarget(l)}${l.present_style ? `（${l.present_style}）` : ''}`];
+function linkLines(l: Link, indent = '', spec?: Spec): string[] {
+  const out = [`${indent}- 触发：${l.trigger}｜条件：${dash(l.when)}｜动作：${linkTarget(l, spec)}${l.present_style ? `（${l.present_style}）` : ''}`];
   if (l.pass && Object.keys(l.pass).length) out.push(`${indent}  - 传参：${Object.entries(l.pass).map(([k, v]) => `${k} → ${fmt(v)}`).join('；')}`);
   if (l.returns) out.push(`${indent}  - 回传：via ${l.returns.via ?? '（未写）'}，data ${l.returns.data ?? '（未写）'}`);
   if (l.message) out.push(...msgLines(l.message, indent + '  '));
@@ -78,19 +99,45 @@ function linkLines(l: Link, indent = ''): string[] {
   return out;
 }
 
-/** 入边：以本页为 to 的连线。 */
+/** 入边：以本页（或它的某种展示）为 to 的连线。 */
 function inLinks(spec: Spec, id: string): Link[] {
-  return arr<Link>(spec.links).filter((l) => l.to === id);
+  return arr<Link>(spec.links).filter((l) => l.to !== undefined && mainIdOf(spec, l.to) === id);
+}
+/** 入边末尾的说明：连线指向的是某种展示 */
+const inVariantTag = (spec: Spec, l: Link, id: string): string => {
+  const v = spec.screens.find((x) => x.id === l.to);
+  return l.to !== id && isVariantScreen(v) ? `｜以展示「${v.id}」出现（${v.when ?? ''}）` : '';
+};
+
+/** 「多种展示」小节：每种一行 + 进入这种展示的连线 + 展示页连出的线 */
+function variantLines(spec: Spec, id: string, ctx: PlanContext): string[] {
+  const vs = variantsOf(spec, id);
+  if (!vs.length) return [];
+  const out: string[] = ['## 多种展示', '', `这页有 ${vs.length + 1} 种展示（同一个类、同一个文件）：在 ${id} 里按下面的 when 分支显示，不要为展示新建类。`, ''];
+  for (const v of vs) {
+    const draft = v.draft && v.draft !== 'none' ? `图 ${resolve(ctx.specDir ?? '.', v.draft)}` : '无图';
+    out.push(`- ${v.id}：${v.when ?? '（未写）'}，${draft}`);
+    if (v.note) out.push(`  - 和主页面的差异：${v.note}`);
+    for (const a of arr<string>(v.attachments)) out.push(`  - 附图：${resolve(ctx.specDir ?? '.', a)}`);
+    const pr = [...arr<string>(v.prompts?.do).map((x) => `do：${x}`), ...arr<string>(v.prompts?.dont).map((x) => `dont：${x}`)];
+    for (const x of pr) out.push(`  - ${x}`);
+    for (const m of arr<{ when?: string; component: string; text: string }>(v.messages)) out.push(`  - 提示：${dash(m.when)}｜${m.component}｜${String(m.text ?? '').replace(/\n/g, '\\n')}`);
+    for (const l of arr<Link>(spec.links).filter((x) => x.to === v.id)) out.push(`  - 进入：来自 ${l.from}｜触发：${l.trigger}｜条件：${dash(l.when)}｜动作：${l.action}`);
+    for (const l of arr<Link>(spec.links).filter((x) => x.from === v.id)) out.push(`  - 在这种展示下的出线：${linkLines(l, '', spec)[0].slice(2)}`);
+  }
+  out.push('');
+  return out;
 }
 
 /** 执行顺序：入口 to → 沿 push/present 连线按层广度优先；返回 [可达顺序, 不可达]。 */
 export function executionOrder(spec: Spec): { reachable: string[]; unreachable: string[] } {
-  const ids = spec.screens.map((s) => s.id);
+  const ids = spec.screens.filter((s) => !isVariantScreen(s)).map((s) => s.id);
+  const m = (id: string) => mainIdOf(spec, id);
   const idx = new Map(ids.map((id, i) => [id, i]));
   const byIdx = (xs: Iterable<string>) => [...new Set(xs)].filter((x) => idx.has(x)).sort((a, b) => idx.get(a)! - idx.get(b)!);
   const seen = new Set<string>();
   const reachable: string[] = [];
-  let frontier = byIdx(arr<{ to: string }>(spec.module.entries).map((e) => e.to));
+  let frontier = byIdx(arr<{ to: string }>(spec.module.entries).map((e) => m(e.to)));
   while (frontier.length) {
     const next: string[] = [];
     for (const id of frontier) {
@@ -100,7 +147,7 @@ export function executionOrder(spec: Spec): { reachable: string[]; unreachable: 
     }
     for (const id of frontier) {
       for (const l of arr<Link>(spec.links)) {
-        if (l.from === id && l.to && (l.action === 'push' || l.action === 'present') && !seen.has(l.to)) next.push(l.to);
+        if (m(l.from) === id && l.to && (l.action === 'push' || l.action === 'present') && !seen.has(m(l.to))) next.push(m(l.to));
       }
     }
     frontier = byIdx(next).filter((x) => !seen.has(x));
@@ -120,13 +167,42 @@ function skipLines(items: { id: string; reason?: string }[] | undefined): string
 function stepDeps(spec: Spec, id: string): string {
   const parts: string[] = [];
   for (const e of arr<{ from: string; trigger?: string; to: string }>(spec.module.entries)) {
-    if (e.to === id) parts.push(`入口 ${e.from}（${dash(e.trigger)}）`);
+    if (mainIdOf(spec, e.to) === id) parts.push(`入口 ${e.from}（${dash(e.trigger)}）`);
   }
   for (const l of inLinks(spec, id)) parts.push(`来自 ${l.from}（${l.trigger}${l.when ? `，${l.when}` : ''}；${l.action}）`);
   return parts.length ? parts.join('；') : '无';
 }
 
+/** 工程里已有的页面：none 一行说明；modify 写改动说明 + 连线，不写新建页面才有的章节。 */
+function existingMd(spec: Spec, s: Screen & { existing: NonNullable<Screen['existing']> }, ctx: PlanContext): string {
+  const e = s.existing;
+  const out: string[] = [`# ${s.id}（${e.class}，工程里已有）`, ''];
+  out.push(`文件：${e.file}`, '');
+  if (e.change !== 'modify') {
+    out.push('只跳转，不改它的代码：一行都不要动这个文件。其他页面跳到它时用 ' + e.class + '。', '');
+  } else {
+    out.push('共用页面：停点 1 前不改代码；停点 1 列出要改的文件和改动点，用户确认后才改。', '');
+    out.push('## 要改什么', '', s.note ?? '（未写）', '');
+  }
+  if (s.draft && s.draft !== 'none') out.push(`参考截图：${resolve(ctx.specDir ?? '.', s.draft)}`, '');
+  const att = arr<string>(s.attachments).map((a) => resolve(ctx.specDir ?? '.', a));
+  if (att.length) out.push(`附图：${att.join('、')}（需求说明截图，按图里文字理解）`, '');
+  const outLinks = arr<Link>(spec.links).filter((l) => l.from === s.id);
+  out.push('## 出边', '');
+  if (!outLinks.length) out.push('- 无');
+  for (const l of outLinks) out.push(...linkLines(l, '', spec));
+  out.push('');
+  out.push('## 入边', '');
+  const ins = inLinks(spec, s.id);
+  if (!ins.length) out.push('- 无');
+  for (const l of ins) out.push(`- 来自 ${l.from}｜触发：${l.trigger}｜条件：${dash(l.when)}｜动作：${l.action}${inVariantTag(spec, l, s.id)}`);
+  out.push('');
+  out.push(...variantLines(spec, s.id, ctx));
+  return out.join('\n');
+}
+
 function screenMd(spec: Spec, s: Screen, ctx: PlanContext): string {
+  if (isExistingScreen(s)) return existingMd(spec, s, ctx);
   const out: string[] = [];
   const draft = s.draft === 'none' || !s.draft ? '无草稿图' : resolve(ctx.specDir ?? '.', s.draft);
   out.push(`# ${s.id}（${className(spec, s.id)}）`, '');
@@ -217,20 +293,22 @@ function screenMd(spec: Spec, s: Screen, ctx: PlanContext): string {
 
   out.push('## 出边', '');
   if (!outLinks.length) out.push('- 无');
-  for (const l of outLinks) out.push(...linkLines(l));
+  for (const l of outLinks) out.push(...linkLines(l, '', spec));
   out.push('');
 
   out.push('## 入边', '');
-  const entriesIn = arr<{ from: string; trigger?: string; to: string; action?: string }>(spec.module.entries).filter((e) => e.to === s.id);
+  const entriesIn = arr<{ from: string; trigger?: string; to: string; action?: string }>(spec.module.entries).filter((e) => mainIdOf(spec, e.to) === s.id);
   const ins = inLinks(spec, s.id);
   if (!entriesIn.length && !ins.length) out.push('- 无');
   for (const e of entriesIn) out.push(`- 入口：${e.from}｜触发：${dash(e.trigger)}｜动作：${dash(e.action)}`);
   for (const l of ins) {
-    out.push(`- 来自 ${l.from}｜触发：${l.trigger}｜条件：${dash(l.when)}｜动作：${l.action}`);
+    out.push(`- 来自 ${l.from}｜触发：${l.trigger}｜条件：${dash(l.when)}｜动作：${l.action}${inVariantTag(spec, l, s.id)}`);
     if (l.pass && Object.keys(l.pass).length) out.push(`  - 本页接收参数：${Object.entries(l.pass).map(([k, v]) => `${k} → ${fmt(v)}`).join('；')}`);
     if (l.returns) out.push(`  - 回传：via ${l.returns.via ?? '（未写）'}，data ${l.returns.data ?? '（未写）'}`);
   }
   out.push('');
+
+  out.push(...variantLines(spec, s.id, ctx));
 
   out.push('## 所属流程', '');
   const flows = arr<Flow>(spec.flows).filter((f) => arr<string>(f.screens).includes(s.id));
@@ -272,14 +350,14 @@ export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
 
   p.push('## 1. 概况', '');
   if (errors > 0) p.push(`未就绪：${errors} 个 error，见 report.md`, '');
-  p.push(`- 模块名：${m.name}`, `- repo：${m.repo}`, `- dir：${m.dir}`, `- 页面数：${spec.screens.length}`, `- 连线数：${linkCount}`, `- 就绪检查：${errors} 个 error，${warns} 个 warn`);
+  p.push(`- 模块名：${m.name}`, `- repo：${m.repo}`, `- dir：${m.dir}`, `- 页面数：${spec.screens.filter((s) => !isVariantScreen(s)).length}${spec.screens.some(isVariantScreen) ? `（另有 ${spec.screens.filter(isVariantScreen).length} 个是某页的另一种展示，不单独建类）` : ''}`, `- 连线数：${linkCount}`, `- 就绪检查：${errors} 个 error，${warns} 个 warn`);
   const ovs = arr<string>(m.overviews).map((a) => resolve(ctx.specDir ?? '.', a));
   if (ovs.length) p.push(`- 总览图：${ovs.join('、')}（只作参考，以 spec 为准）`);
   p.push('');
 
   p.push('## 2. 骨架命令', '');
   const repoAbs = expandHome(m.repo);
-  const todo = spec.screens.filter((s) => !existing.has(className(spec, s.id)));
+  const todo = spec.screens.filter((s) => !isExistingScreen(s) && !isVariantScreen(s) && !existing.has(className(spec, s.id)));
   if (todo.length === 0) p.push('无需生成', '');
   else {
     const groups = new Map<string, Screen[]>();
@@ -293,15 +371,34 @@ export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
     p.push('```', '');
   }
   p.push('类名：');
-  for (const s of spec.screens) p.push(`- ${className(spec, s.id)}${existing.has(className(spec, s.id)) ? '（已存在，跳过）' : ''}`);
+  for (const s of spec.screens.filter((x) => !isVariantScreen(x))) p.push(`- ${className(spec, s.id)}${isExistingScreen(s) ? '（工程里已有，不新建）' : existing.has(className(spec, s.id)) ? '（已存在，跳过）' : ''}`);
   p.push('', '提醒：脚本不改 pbxproj，需要手动加；新文件要 svn add。', '');
+  const shared = spec.screens.filter(isExistingScreen);
+  if (shared.length) {
+    p.push('## 2a. 工程里已有的页面', '');
+    p.push('这些页面不新建、不进骨架命令；跳到它们的地方直接用它们的类。「要改」的是共用页面：停点 1 前不改代码，停点 1 列出要改的文件和改动点，用户确认后才改；「只跳转」的一行都不改。', '');
+    for (const s of shared) p.push(`- ${s.id} → ${s.existing.class}（${s.existing.file}）｜${changeText(s)}`);
+    p.push('');
+  }
+
+  const variants = spec.screens.filter(isVariantScreen);
+  if (variants.length) {
+    p.push('## 2b. 多种展示', '');
+    p.push('下面这些「页面」不是新类：它们是主页面的另一种展示（同一个类、同一个文件），不进骨架命令、没有单独的 screens/<id>.md。在主页面里按 when 分支显示；详情见主页面那份 screens 文件的「多种展示」。', '');
+    const mains = [...new Set(variants.map((v) => v.variant_of))];
+    for (const mid of mains) {
+      p.push(`- ${mid}（${className(spec, mid)}）共 ${variantsOf(spec, mid).length + 1} 种展示：`);
+      for (const v of variantsOf(spec, mid)) p.push(`  - ${v.id}：${v.when ?? '（未写）'}，图 ${v.draft && v.draft !== 'none' ? resolve(ctx.specDir ?? '.', v.draft) : '无'}`);
+    }
+    p.push('');
+  }
 
   p.push('## 3. 需注册的服务', '');
   const services = arr<string>(m.services);
   p.push(services.length ? services.map((x) => `- ${x}`).join('\n') : '无', '');
 
   p.push('## 4. 方向门', '');
-  const dir = spec.screens.filter((s) => s.design === 'directions');
+  const dir = spec.screens.filter((s) => !isVariantScreen(s) && s.design === 'directions');
   if (dir.length) {
     p.push('这些页面先派设计，一次性停下等用户选方向：', '');
     for (const s of dir) p.push(`- ${s.id}（${className(spec, s.id)}）`);
@@ -332,6 +429,10 @@ export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
   const step = (id: string, tag = '') => {
     n++;
     const s = byId.get(id)!;
+    if (isExistingScreen(s)) {
+      p.push(`${n}. ${id}｜${s.existing.class}｜工程里已有｜${changeText(s)}${s.existing.change === 'modify' ? '｜共用页面：停点 1 前不改代码' : ''}｜依赖：${stepDeps(spec, id)}｜screens/${id}.md${tag}`);
+      return;
+    }
     p.push(`${n}. ${id}｜${className(spec, id)}｜kind：${s.kind}（${kindLabel(s.kind)}）｜design：${s.design}｜依赖：${stepDeps(spec, id)}｜screens/${id}.md${tag}`);
   };
   for (const id of reachable) step(id);
@@ -339,7 +440,7 @@ export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
   p.push('');
 
   p.push('## 6. 测试条目', '');
-  for (const s of spec.screens) {
+  for (const s of spec.screens.filter((x) => !isVariantScreen(x))) {
     const ids = expandIds(arr<string>(s.tests));
     p.push(`- ${s.id}：${ids.length ? ids.join('、') : '无'}`);
     for (const t of arr<{ id: string; reason?: string }>(s.tests_skip)) p.push(`  - 跳过 ${t.id}：${t.reason ?? '（未写原因）'}`);
@@ -383,6 +484,6 @@ export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
   }
 
   const screens: Record<string, string> = {};
-  for (const s of spec.screens) screens[s.id] = screenMd(spec, s, ctx);
+  for (const s of spec.screens) if (!isVariantScreen(s)) screens[s.id] = screenMd(spec, s, ctx);
   return { planMd: p.join('\n'), screens };
 }
