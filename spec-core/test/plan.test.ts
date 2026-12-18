@@ -129,3 +129,37 @@ test('骨架命令：按 screen.dir ?? module.dir 分组，每个目录一条命
   const some = buildPlan(sp, { existing: ['GFPB', 'GFPC'] }).planMd;
   assert.doesNotMatch(some, /Modules\/Other\n/);
 });
+
+function withExisting(change: 'none' | 'modify'): Spec {
+  const s = spec();
+  s.screens.push({
+    id: 'Shared', draft: 'none', note: change === 'modify' ? '加一行提示' : undefined,
+    existing: { file: 'Modules/领料/GFPickingSheetVC.swift', class: 'GFPickingSheetVC', change },
+  } as any);
+  s.links!.push({ from: 'C', trigger: '点领料', action: 'push', to: 'Shared' });
+  return s;
+}
+
+test('已有页面：不进骨架命令，类名取 existing.class，另起一节列出', () => {
+  const { planMd } = buildPlan(withExisting('none'));
+  assert.match(planMd, /Tools\/new_module_swift\.sh PA,PB,PC,PD,PLost /);
+  assert.doesNotMatch(planMd, /PShared|GFPShared/);
+  assert.match(planMd, /- GFPickingSheetVC（工程里已有，不新建）/);
+  assert.match(planMd, /## 2a\. 工程里已有的页面[\s\S]*- Shared → GFPickingSheetVC（Modules\/领料\/GFPickingSheetVC\.swift）｜只跳转/);
+  assert.match(planMd, /\d+\. Shared｜GFPickingSheetVC｜工程里已有｜只跳转/);
+  const modify = buildPlan(withExisting('modify')).planMd;
+  assert.match(modify, /- Shared → GFPickingSheetVC（.*）｜要改：加一行提示/);
+  assert.match(modify, /Shared｜GFPickingSheetVC｜工程里已有｜要改：加一行提示｜共用页面：停点 1 前不改代码/);
+  assert.doesNotMatch(buildPlan(spec()).planMd, /2a\./);
+});
+
+test('已有页面：页面文件 none 一行说明，modify 写改动说明和停点 1 标记', () => {
+  const none = buildPlan(withExisting('none')).screens.Shared;
+  assert.match(none, /^# Shared（GFPickingSheetVC，工程里已有）/);
+  assert.match(none, /只跳转，不改它的代码/);
+  assert.doesNotMatch(none, /## 提示词|## states/);
+  assert.match(none, /## 入边[\s\S]*来自 C｜触发：点领料/);
+  const mod = buildPlan(withExisting('modify')).screens.Shared;
+  assert.match(mod, /共用页面：停点 1 前不改代码/);
+  assert.match(mod, /## 要改什么\n\n加一行提示/);
+});

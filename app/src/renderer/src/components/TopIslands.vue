@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { Readiness } from '../lib/readiness';
 import Icon from './Icon.vue';
 
@@ -22,6 +22,16 @@ const emit = defineEmits<{ togglePanel: []; save: []; recheck: []; reveal: []; k
 
 const menuOpen = ref(false);
 const ok = computed(() => (props.readiness?.designErrors ?? 0) === 0);
+/** 设计门从「有错」变成「通过」的那一刻，图标轻弹一次、开工按钮扩一圈绿光（只在跨过阈值时，不在刚打开时） */
+const crossed = ref(false);
+let crossTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => (props.readiness ? ok.value : null), (now, was) => {
+  if (was !== false || now !== true) return;
+  crossed.value = true;
+  clearTimeout(crossTimer);
+  crossTimer = setTimeout(() => { crossed.value = false; }, 520);
+});
+onBeforeUnmount(() => clearTimeout(crossTimer));
 const rest = computed(() => {
   const r = props.readiness;
   if (!r) return '';
@@ -52,14 +62,14 @@ const kickTitle = computed(() => {
   <div v-if="readiness" class="island center">
     <button class="capsule" :aria-expanded="panelOpen" @click="emit('togglePanel')">
       <span class="main" :class="ok ? 'ok' : 'bad'">
-        <Icon :name="ok ? 'circle-check' : 'circle-alert'" />
+        <Icon :name="ok ? 'circle-check' : 'circle-alert'" :class="{ 'gate-pop': crossed }" />
         {{ ok ? '设计门通过 · 0 错' : `设计门 ${readiness.designErrors} 错` }}
       </span>
       <span v-if="readiness.designWarns" class="badge warn">{{ readiness.designWarns }} 警</span>
       <span v-if="rest" class="rest">{{ rest }}</span>
-      <Icon name="chevron-down" />
+      <Icon name="chevron-down" class="chev" />
     </button>
-    <button class="btn sm kick" :class="{ done: copied }" :disabled="!ok" :title="kickTitle" @click="emit('kickoff')">
+    <button class="btn sm kick" :class="{ done: copied, 'just-ready': crossed }" :disabled="!ok" :title="kickTitle" @click="emit('kickoff')">
       <Icon :name="copied ? 'circle-check' : 'copy'" />{{ copied ? '已复制' : compact ? '开工指令' : '复制开工指令' }}
     </button>
   </div>
@@ -68,17 +78,19 @@ const kickTitle = computed(() => {
   <div class="island right">
     <div style="position: relative">
       <button class="btn" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"><Icon name="more-horizontal" />更多<Icon name="chevron-down" /></button>
-      <div v-if="menuOpen" class="menu" @mouseleave="menuOpen = false">
-        <button @click="pick('apis')"><Icon name="file-text" />接口与清单<kbd>⌘.</kbd></button>
-        <button @click="pick('flows')"><Icon name="workflow" />流程与决策</button>
-        <div class="menu-note">可选：AI 会在写代码前问你、验收前自己补</div>
-        <div class="menu-sep" />
-        <button @click="pick('recheck')"><Icon name="refresh-cw" />重新检查</button>
-        <button @click="pick('reveal')"><Icon name="folder-open" />在 Finder 中显示</button>
-      </div>
+      <Transition name="menu-pop">
+        <div v-if="menuOpen" class="menu" @mouseleave="menuOpen = false">
+          <button @click="pick('apis')"><Icon name="file-text" />接口与清单<kbd>⌘.</kbd></button>
+          <button @click="pick('flows')"><Icon name="workflow" />流程与决策</button>
+          <div class="menu-note">可选：AI 会在写代码前问你、验收前自己补</div>
+          <div class="menu-sep" />
+          <button @click="pick('recheck')"><Icon name="refresh-cw" />重新检查</button>
+          <button @click="pick('reveal')"><Icon name="folder-open" />在 Finder 中显示</button>
+        </div>
+      </Transition>
     </div>
     <button class="btn primary" :disabled="readOnly || saving" :title="dirty ? '有未保存的修改（⌘S）' : '保存（⌘S）'" @click="emit('save')">
-      <Icon name="save" />保存<span v-if="dirty" aria-label="未保存">•</span>
+      <Icon name="save" />保存<Transition name="dot"><span v-if="dirty" class="dirty-dot" aria-label="未保存">•</span></Transition>
     </button>
   </div>
 </template>

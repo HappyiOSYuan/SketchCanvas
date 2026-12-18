@@ -42,6 +42,7 @@ describe('检查消息改写成大白话', () => {
     expect(plainMessage(f('S01', 'A：草稿图不存在：drafts/A.png', 'A'))).toContain('草稿图文件不见了');
     expect(plainMessage(f('S01', 'A：附图不存在：drafts/notes/20261217-101500-1.png', 'A'))).toBe('这页的附图找不到了：20261217-101500-1.png');
     expect(plainMessage(f('S01', '总览图不存在：drafts/overview/x.png'))).toBe('总览图找不到了');
+    expect(plainMessage(f('S01', 'A：draft 必填', 'A'))).toBe('这页还没有草稿图：选一张图、粘贴一张，或标记「本页无草稿图」并写原因');
     expect(plainMessage(f('S01', 'screens 必须是非空列表'))).toBe('还没有页面：粘贴或拖入草稿图来建页面');
   });
 
@@ -60,6 +61,9 @@ describe('检查消息改写成大白话', () => {
     expect(plainMessage(f('S14', 'A：输入「数量」带 judge_on_blur 会调接口，但本页没有接口', 'A'))).toBe('输入项「数量」失焦要调接口，但这页还没选接口');
     expect(plainMessage(f('S15', 'A：judge.do 返回 deadlineMinutes、countdown 未说明用途（写进 uses，或确认不用就列进 unused）', 'A'))).toContain('还没说明用途');
     expect(plainMessage(f('S16', 'A：judge.do 缺少必填入参 material、num，请在 params 里写清值从哪来', 'A'))).toBe('judge.do 的必填入参 material、num 还没写值从哪来');
+    expect(plainMessage(f('S18', 'V：展示页必须写 when（什么情况下显示成这样）', 'V'))).toBe('要写清什么情况下显示成这样（例：接口返回 code=notAvailable）');
+    expect(plainMessage(f('S18', 'V：variant_of 指向的页面「X」不存在', 'V'))).toBe('主页面「X」不存在，重新选一个');
+    expect(plainMessage(f('S18', 'V：展示页的 kind 以主页面为准，这里写了不生效', 'V'))).toBe('展示页的「kind」以主页面为准，这里写了不生效');
   });
 
   it('没覆盖到的原样显示（去掉页面前缀和「留到 X 门」）', () => {

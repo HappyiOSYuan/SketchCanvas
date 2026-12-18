@@ -23,11 +23,11 @@ const sSide = computed(() => props.sourcePosition as Side);
 const tSide = computed(() => props.targetPosition as Side);
 
 const geom = computed(() => {
-  const s = { x: props.sourceX, y: props.sourceY + dy.value + props.data.fanDy };
-  const t = { x: props.targetX, y: props.targetY + dy.value };
+  const s = { x: props.sourceX, y: props.sourceY + dy.value + props.data.fanDy + (props.data.pairDyS ?? 0) };
+  const t = { x: props.targetX, y: props.targetY + dy.value + (props.data.pairDyT ?? 0) };
   const b = props.data.bundle;
   if (!b) {
-    const c = curve(s, sSide.value, t, tSide.value);
+    const c = curve(s, sSide.value, t, tSide.value, props.data.bend);
     const pt = pointAt(c, props.data.labelT);
     return { d: pathOf(c), lx: pt.x + props.data.labelOff.x, ly: pt.y + props.data.labelOff.y };
   }
@@ -62,11 +62,14 @@ const showLabel = computed(() => {
   return hot.value || ui.hoverNode === props.source || ui.selectedNode === props.source || ui.sheetId === props.source;
 });
 const style = computed(() => ({
-  stroke: hot.value ? '#0066CC' : props.data.conditional ? '#0066CC' : '#8A93A3',
+  stroke: props.data.color ?? (hot.value || props.data.conditional ? '#0066CC' : '#8A93A3'),
   strokeWidth: hot.value ? 2.4 : props.data.conditional ? 1.8 : 1.4,
   ...(dim.value ? { opacity: 0.25 } : {}),
   ...(props.data.dashed ? { strokeDasharray: '6 5' } : {}),
 }));
+
+/** 有色线的标签：文字和描边用该色，底保持白 */
+const labelColor = computed(() => (props.data.color ? { color: props.data.color, borderColor: props.data.color, background: 'var(--bg-surface)' } : {}));
 
 function openOne(index: number, from: string) {
   store.ui.selectedEdge = null;
@@ -91,10 +94,10 @@ function onLabel() {
     <div
       class="edge-label nodrag nopan"
       :class="{ cond: data.conditional, dashed: data.dashed, hot, ret: data.ret, dim }"
-      :style="{ transform: `translate(-50%, -50%) translate(${geom.lx}px, ${geom.ly}px)`, zIndex: hot ? 5 : 1 }"
+      :style="{ ...labelColor, transform: `translate(-50%, -50%) translate(${geom.lx}px, ${geom.ly}px)`, zIndex: hot ? 5 : 1 }"
       @mouseenter="store.ui.hoverEdge = id" @mouseleave="store.ui.hoverEdge = null" @click="onLabel"
     >
-      {{ data.label }}
+      {{ data.label }}<span v-if="data.inferred && hot"> · 返回上一页（推断）</span>
       <div v-if="data.bundle && hot" class="bundle-list">
         <button v-for="it in data.bundle.items" :key="it.linkIndex" class="b-item" @click.stop="openOne(it.linkIndex, it.from)">
           <span class="mono">{{ it.from }}</span><span>{{ it.trigger }}</span><span v-if="it.when" class="mono">{{ it.when }}</span>

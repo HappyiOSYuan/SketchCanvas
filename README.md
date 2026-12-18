@@ -1,16 +1,14 @@
 # Sketch Canvas
 
+![开场动画：从线稿到页面](docs/images/splash.gif)
+
 给 iOS（Swift VIPER）工程**新建模块**用的「需求包」画布 + 执行流程。
 
 在画布上贴草稿图、选接口、连页面跳转，生成一份结构化的**需求包**（`spec.yaml` + `drafts/`）；然后复制一句「开工指令」，粘贴到你 iOS 工程里的 AI 会话，AI 按需求包和执行流程（读包 → 检查 → 骨架 → 设计 → 逐页编码 → 验收）把模块做出来。需求包是唯一的真相源，画布只负责把它写对。
 
-> **English summary.** Sketch Canvas is a macOS desktop app (Electron + Vue 3 + TypeScript + Vue Flow) for writing a requirements bundle (`spec.yaml` + draft screenshots) for a *new* iOS (Swift VIPER) module: paste draft images, pick APIs from your API doc, draw navigation links, and pass three readiness gates (design / code / accept). One click copies a kickoff prompt for your AI coding session. The `spec-core` package (Node 22, TypeScript) provides the bundle types, loader, readiness checker and plan generator, and also works as a CLI. Download the Apple Silicon build from GitHub Releases (unsigned: right-click, Open, the first time).
+> **English summary.** Sketch Canvas is a macOS desktop app (Electron + Vue 3 + TypeScript + Vue Flow) for writing a requirements bundle (`spec.yaml` + draft screenshots) for a *new* iOS (Swift VIPER) module: paste draft images, pick APIs from your API doc, draw navigation links, and pass three readiness gates (design / code / accept). One click copies a kickoff prompt for your AI coding session. The `spec-core` package (Node 22, TypeScript) provides the bundle types, loader, readiness checker and plan generator, and also works as a CLI. Download the universal dmg (Apple Silicon + Intel) from GitHub Releases (unsigned: right-click, Open, the first time).
 
 ![画布：三个页面与连线](docs/images/03-canvas.png)
-
-开场动画：
-
-![开场动画：从线稿到页面](docs/images/splash.gif)
 
 ## 下载安装
 

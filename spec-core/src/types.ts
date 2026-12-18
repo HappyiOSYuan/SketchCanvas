@@ -25,8 +25,24 @@ export interface ApiRef {
   unused?: string[];
 }
 
+/** 工程（trunk）里已有、和别处共用的页面：不新建，类名取 existing.class */
+export interface ExistingRef {
+  /** 相对 module.repo 的 .swift 文件 */
+  file: string;
+  class: string;
+  /** none = 只跳转，不改它的代码；modify = 要改（note 写清改什么） */
+  change: 'none' | 'modify';
+}
+export const EXISTING_CHANGES = ['none', 'modify'];
+
 export interface Screen {
   id: string;
+  /** 有 = 工程里已有的页面；这时 kind / dir / design / title 都不要求 */
+  existing?: ExistingRef;
+  /** 有 = 这是 <variant_of> 页的另一种展示（同一个类、同一个文件）；只允许 id/variant_of/when/draft/attachments/note/prompts/messages */
+  variant_of?: string;
+  /** 展示页：什么情况下显示成这样（必填） */
+  when?: string;
   /** 缺省 = module.name */
   title?: string;
   kind: string;

@@ -4,9 +4,9 @@ import { autoBranchFields, endpointBase, findEntry, parseApiDoc, parseWhen, valu
 import type { ApiDoc, ApiEntry } from './apidoc.js';
 import { expandIds, filterSections, parseTests } from './tests.js';
 import type { TestItem } from './tests.js';
-import { expandHome, findClasses, loadSpecFile, resolveSource, SpecLoadError } from './load.js';
+import { expandHome, extractTypeNames, findClasses, loadSpecFile, resolveSource, safeRepoPath, SpecLoadError } from './load.js';
 import {
-  ACTIONS, COMPONENTS, KINDS, ON_VALUES, PRESENT_STYLES,
+  ACTIONS, COMPONENTS, EXISTING_CHANGES, KINDS, ON_VALUES, PRESENT_STYLES,
 } from './types.js';
 import { GATES, RULE_GATE } from './types.js';
 import type { ApiRef, BranchDecl, Finding, Gate, Level, Link, Screen, Spec } from './types.js';
@@ -25,12 +25,22 @@ export interface CheckContext {
   dirExists?: (rel: string) => boolean;
   /** repo 下的相对目录（含子目录）里是否有 .swift 文件 */
   dirHasSwift?: (rel: string) => boolean;
+  /** repo 下的相对文件是否存在（仅 repoExists 时使用；路径不合法也算不存在） */
+  repoFileExists?: (rel: string) => boolean;
+  /** repo 下的文件里是否声明了 class / struct <name>；文件读不到返回 undefined */
+  repoFileHasType?: (rel: string, name: string) => boolean | undefined;
 }
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 const arr = <T = any>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+/** 声明了 existing 的页面 = 工程里已有，不新建 */
+const isExisting = (s: unknown) => isObj(s) && s.existing !== undefined && s.existing !== null;
+/** 声明了 variant_of 的页面 = 某页的另一种展示，不是新类 */
+const isVariant = (s: unknown) => isObj(s) && s.variant_of !== undefined && s.variant_of !== null;
+/** 展示页只允许写这些字段，其余以主页面为准 */
+const VARIANT_FIELDS = ['id', 'variant_of', 'when', 'draft', 'attachments', 'note', 'prompts', 'messages'];
 
 export { parseWhen };
 export interface CheckOptions { gate?: Gate }
@@ -86,20 +96,24 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
   const hasScreen = (id: unknown) => typeof id === 'string' && ids.has(id);
   for (const s of screens) {
     if (!str(s.id)) continue;
+    const vr = isVariant(s);
+    const ex = isExisting(s) || vr;
     for (const k of ['kind', 'draft', 'design'] as const) {
+      if (ex && !(vr && k === 'draft')) continue;
       if (!str(s[k])) add('S01', 'error', `${s.id}：${k} 必填`, s.id);
     }
-    if (s.dir !== undefined) {
+    if (!ex && s.dir !== undefined) {
       const d = s.dir as unknown;
       if (!str(d)) add('S01', 'error', `${s.id}：dir 必须是非空的相对路径`, s.id);
       else if (isAbsolute(d) || d.startsWith('~') || d.split(/[\\/]/).includes('..')) add('S01', 'error', `${s.id}：dir「${d}」必须是相对 repo 的路径，且不能含 ..`, s.id);
       else if (ctx.repoExists && ctx.dirExists && !ctx.dirExists(d)) add('S01', 'info', `${s.id}：目录 ${d} 不存在，将新建目录`, s.id);
     }
-    if (/^Page\d+$/.test(s.id)) add('S01', 'error', `${s.id}：页面还没起名（会成为类名 GF${str(m.prefix) ? m.prefix : ''}${s.id}）`, s.id);
-    if (!str(s.title)) add('S01', 'info', `${s.id}：title 缺省，导航标题用模块名「${str(m.name) ? m.name : ''}」`, s.id);
-    if (str(s.kind) && !KINDS.includes(s.kind)) add('S01', 'error', `${s.id}：kind「${s.kind}」不在枚举 ${KINDS.join('/')} 内`, s.id);
-    if (str(s.design) && !['direct', 'directions'].includes(s.design)) add('S01', 'error', `${s.id}：design 只能是 direct 或 directions`, s.id);
-    if (s.draft === 'none') {
+    if (!ex && /^Page\d+$/.test(s.id)) add('S01', 'error', `${s.id}：页面还没起名（会成为类名 GF${str(m.prefix) ? m.prefix : ''}${s.id}）`, s.id);
+    if (!ex && !str(s.title)) add('S01', 'info', `${s.id}：title 缺省，导航标题用模块名「${str(m.name) ? m.name : ''}」`, s.id);
+    if (!ex && str(s.kind) && !KINDS.includes(s.kind)) add('S01', 'error', `${s.id}：kind「${s.kind}」不在枚举 ${KINDS.join('/')} 内`, s.id);
+    if (!ex && str(s.design) && !['direct', 'directions'].includes(s.design)) add('S01', 'error', `${s.id}：design 只能是 direct 或 directions`, s.id);
+    if (ex && !vr && (s.draft === undefined || s.draft === 'none' || !str(s.draft))) { /* 参考截图可选 */ }
+    else if (s.draft === 'none') {
       if (!str(s.note)) add('S01', 'error', `${s.id}：draft: none 时必须在 note 说明原因`, s.id);
     } else if (str(s.draft) && ctx.fileExists && !ctx.fileExists(s.draft)) {
       add('S01', 'warn', `${s.id}：草稿图不存在：${s.draft}`, s.id);
@@ -181,9 +195,11 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
   for (const s of screens) {
     if (!str(s.id)) continue;
     const sid = s.id;
-    const myLinks = linksFrom(sid);
+    if (isVariant(s)) { checkVariant(s); checkOpen(s, sid); continue; }
+    // 展示页连出的线算主页面在这种展示下的出线
+    const myLinks = [...linksFrom(sid), ...screens.filter((v) => isVariant(v) && v.variant_of === sid && str(v.id)).flatMap((v) => linksFrom(v.id))];
     const apis: ApiRef[] = s.apis === 'none' ? [] : arr<ApiRef>(s.apis).filter(isObj);
-    if (s.apis === undefined || (s.apis !== 'none' && !Array.isArray(s.apis))) {
+    if (!isExisting(s) && (s.apis === undefined || (s.apis !== 'none' && !Array.isArray(s.apis)))) {
       add('S02', 'error', `${sid}：必须写 apis 列表，或明确写 apis: none`, sid);
     }
     const covered = new Set<string>();
@@ -250,8 +266,12 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
       if (missing.length) add('S16', 'error', `${sid}：${name} 缺少必填入参 ${missing.join('、')}，请在 params 里写清值从哪来`, sid);
     }
 
+    // S17：工程里已有的页面
+    if (isExisting(s)) checkExisting(s, myLinks);
+
     // S05
     const on = isObj(s.on) ? s.on : {};
+    if (isExisting(s)) { checkOpen(s, sid); continue; }
     if (!on.back) add('S05', 'error', `${sid}：on.back 必填（返回时数据怎么处理）`, sid);
     if (myLinks.some((l) => /确定|确认|confirm/i.test(l.trigger ?? '')) && !on.confirm) {
       add('S05', 'error', `${sid}：有「确定」类触发的连线，on.confirm 必填`, sid);
@@ -284,12 +304,53 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
       }
     }
 
-    // S12
+    checkOpen(s, sid);
+  }
+
+  /** S12 未决问题 */
+  function checkOpen(s: Screen, sid: string) {
     for (const o of arr<any>(s.open)) {
       const b = o?.blocks;
       const all = b === 'all';
       const list = all ? [] : Array.isArray(b) ? b : b ? [b] : [sid];
       add('S12', all ? 'error' : 'warn', `${sid} 未决：${o?.q}${all ? '（卡住：全部页面）' : `（卡住：${list.join('、')}）`}`, sid);
+    }
+  }
+
+  /** S18：展示页（variant_of）：指向的主页面存在且不是展示页；when 必填；其余字段以主页面为准 */
+  function checkVariant(s: Screen) {
+    const sid = s.id;
+    const v = s.variant_of as unknown;
+    if (!str(v)) add('S18', 'error', `${sid}：variant_of 必须是主页面的 id`, sid);
+    else if (v === sid) add('S18', 'error', `${sid}：不能是自己的另一种展示`, sid);
+    else {
+      const main = screens.find((x) => x.id === v);
+      if (!main) add('S18', 'error', `${sid}：variant_of 指向的页面「${v}」不存在`, sid);
+      else if (isVariant(main)) add('S18', 'error', `${sid}：「${v}」本身也是展示页，不能多层；请直接指向主页面「${String(main.variant_of)}」`, sid);
+    }
+    if (!str(s.when)) add('S18', 'error', `${sid}：展示页必须写 when（什么情况下显示成这样）`, sid);
+    const extra = Object.keys(s).filter((k) => !VARIANT_FIELDS.includes(k) && (s as Obj)[k] !== undefined);
+    for (const k of extra) add('S18', 'warn', `${sid}：展示页的 ${k} 以主页面为准，这里写了不生效`, sid);
+  }
+
+  /** S17：existing 声明完整；modify 要写清改什么；文件 / 类能在 repo 里找到；只跳转的已有页面不能有出线到新页面 */
+  function checkExisting(s: Screen, myLinks: Link[]) {
+    const sid = s.id;
+    const e = s.existing as unknown;
+    if (!isObj(e)) { add('S17', 'error', `${sid}：existing 必须是 { file, class, change }`, sid); return; }
+    if (!str(e.file)) add('S17', 'error', `${sid}：existing.file 必填（从工程文件树选）`, sid);
+    if (!str(e.class)) add('S17', 'error', `${sid}：existing.class 必填`, sid);
+    if (!str(e.change) || !EXISTING_CHANGES.includes(e.change)) add('S17', 'error', `${sid}：existing.change 必须是 ${EXISTING_CHANGES.join(' 或 ')}（只跳转 / 要改）`, sid);
+    if (e.change === 'modify' && !str(s.note)) add('S17', 'error', `${sid}：要改的已有页面要写清改什么（note）`, sid);
+    if (ctx.repoExists && str(e.file)) {
+      if (ctx.repoFileExists && !ctx.repoFileExists(e.file)) add('S17', 'error', `${sid}：existing.file ${e.file} 在 module.repo 里不存在`, sid);
+      else if (ctx.repoFileHasType && str(e.class) && ctx.repoFileHasType(e.file, e.class) === false) {
+        add('S17', 'warn', `${sid}：${e.file} 里找不到 ${/\.(h|m)$/.test(e.file) ? '@interface' : 'class / struct'} ${e.class}`, sid);
+      }
+    }
+    if (e.change === 'none') {
+      const toNew = myLinks.filter((l) => hasScreen(l.to) && !isExisting(screens.find((x) => x.id === l.to)));
+      if (toNew.length) add('S17', 'warn', `${sid}：从已有页面跳到新页面（${[...new Set(toNew.map((l) => l.to))].join('、')}）要改它的代码，改为「要改」或删掉连线`, sid);
     }
   }
 
@@ -416,6 +477,12 @@ export function buildCheckContext(raw: unknown, specDir: string, classMemo?: Map
       ctx.repoExists = existsSync(expandHome(repo));
       ctx.dirExists = (rel) => existsSync(resolve(expandHome(repo), rel));
       ctx.dirHasSwift = (rel) => hasSwiftIn(resolve(expandHome(repo), rel));
+      ctx.repoFileExists = (rel) => { const p = safeRepoPath(repo, rel); return !!p && existsSync(p); };
+      ctx.repoFileHasType = (rel, name) => {
+        const p = safeRepoPath(repo, rel);
+        if (!p) return undefined;
+        try { return extractTypeNames(rel, readFileSync(p, 'utf8'))?.includes(name); } catch { return undefined; }
+      };
       const names = arr<Obj>(mod.entries).map((e) => e?.from).filter(str);
       if (ctx.repoExists && names.length) {
         const key = `${repo}|${names.join(',')}`;

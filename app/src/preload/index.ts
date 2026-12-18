@@ -16,6 +16,9 @@ const api: SaApi = {
   discardUnsaved: (dir) => ipcRenderer.invoke('pkg:discardUnsaved', dir),
   recentThumb: (dir) => ipcRenderer.invoke('recent:thumb', dir),
   listTrunkDirs: (repo, rel) => ipcRenderer.invoke('trunk:listDirs', repo, rel),
+  listTrunkPickDirs: (repo, rel) => ipcRenderer.invoke('trunk:listPickDirs', repo, rel),
+  listTrunkFiles: (repo, rel) => ipcRenderer.invoke('trunk:listFiles', repo, rel),
+  readTrunkClasses: (repo, rel) => ipcRenderer.invoke('trunk:readClasses', repo, rel),
   save: (dir, canvas, specText) => ipcRenderer.invoke('pkg:save', dir, canvas, specText),
   checkText: (dir, text) => ipcRenderer.invoke('pkg:checkText', dir, text),
   loadApiDoc: (dir, repo, apiDoc) => ipcRenderer.invoke('apidoc:load', dir, repo, apiDoc),
@@ -38,6 +41,7 @@ const api: SaApi = {
   revealInFinder: (p) => ipcRenderer.invoke('shell:reveal', p),
   openInEditor: (p) => ipcRenderer.invoke('shell:openInEditor', p),
   setDirty: (dirty, title) => ipcRenderer.invoke('win:setDirty', dirty, title),
+  setTrafficLights: (mode) => ipcRenderer.invoke('win:setTrafficLights', mode),
   closeNow: () => ipcRenderer.invoke('win:closeNow'),
   onMenu: (cb) => {
     const h = (_e: unknown, a: MenuAction) => cb(a);

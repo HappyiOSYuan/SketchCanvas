@@ -5,7 +5,7 @@ import type { ApiDoc, Screen } from '../../../shared/api';
 import { whenFor } from '../lib/findings';
 import { apisOf, declaredBranches, entryOf, screenPorts, suspectedBranches } from '../lib/branches';
 import type { PortInfo } from '../lib/branches';
-import { addApiPatches, delPath, removeApiPatches, removeIndices, screenIndex, screenSet } from '../lib/specEdit';
+import { addApisPatches, delPath, removeApiPatches, removeIndices, screenIndex, screenSet } from '../lib/specEdit';
 import { commit, editField, links, openPopover, requestReveal, store } from '../store';
 import ApiPicker from './ApiPicker.vue';
 import Icon from './Icon.vue';
@@ -18,14 +18,16 @@ const manualOpen = ref<Record<number, boolean>>({});
 const manualField = ref<Record<number, string>>({});
 const sid = computed(() => props.screen.id);
 const apis = computed(() => apisOf(props.screen));
+const isEx = computed(() => !!props.screen.existing && typeof props.screen.existing === 'object');
 const isNone = computed(() => props.screen.apis === 'none');
 const ports = computed(() => screenPorts(props.screen, links.value, store.apiDoc));
 const topName = (n: string) => n.split(/[[.]/)[0];
 const lab = (ai: number) => `${sid.value}:${ai}`;
 
-function pick(e: Entry) {
+function pick(es: Entry[]) {
   picking.value = false;
-  commit(`${sid.value} 添加接口`, addApiPatches(store.spec, sid.value, { ref: e.ref || undefined, endpoint: e.endpointName }));
+  if (!es.length) return;
+  commit(`${sid.value} 添加 ${es.length} 个接口`, addApisPatches(store.spec, sid.value, es.map((e) => ({ ref: e.ref || undefined, endpoint: e.endpointName }))));
 }
 function noApis() { commit(`${sid.value} 本页没有接口`, screenSet(store.spec, sid.value, ['apis'], 'none')); }
 function undoNone() { commit(`${sid.value} 改为选接口`, [{ op: 'delete', path: ['screens', screenIndex(store.spec, sid.value), 'apis'] }]); }
@@ -131,13 +133,14 @@ const docFields = (entry: Entry | undefined) => (entry ? [...new Set(entry.field
     <div class="sec-head">
       <span class="sec-cap">调用接口 <small>apis</small></span>
       <span class="sp" />
-      <button class="btn sm" data-focus="api-pick" @click="picking = true"><Icon name="plus" />选接口</button>
+      <button class="btn sm" data-focus="api-pick" @click="picking = true"><Icon name="plus" />{{ apis.length ? '再加接口' : '选接口' }}</button>
     </div>
 
     <div v-if="isNone" class="api-none">
       本页没有接口（<span class="mono">apis: none</span>）
       <button class="btn sm" @click="undoNone">改为选接口</button>
     </div>
+    <div v-else-if="!apis.length && isEx" class="api-none" data-test="api-ex-hint">已有页面不用选接口；这次要改到接口时再选。</div>
     <div v-else-if="!apis.length" class="api-empty">
       <span>还没选接口。选一个，或明确这页不调接口。</span>
       <button class="btn sm" @click="noApis">本页没有接口</button>

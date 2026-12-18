@@ -6,7 +6,7 @@ import { confirmDefaultText, isDefaultText } from '../lib/specEdit';
 import { appendField, clearField, editField, removeFieldAt } from '../store';
 import Icon from './Icon.vue';
 
-const props = defineProps<{ screen: Screen }>();
+const props = defineProps<{ screen: Screen; variant?: boolean }>();
 const id = computed(() => props.screen.id);
 const open = ref(false);
 defineExpose({ open: () => { open.value = true; } });
@@ -48,13 +48,14 @@ const emptyCount = computed(() => {
   let n = 0;
   if (!doList.value.length && !dontList.value.length) n++;
   if (!messages.value.length) n++;
+  if (props.variant) return n;
   if (!STATE_KEYS.some(([k]) => st.value[k])) n++;
   if (!Object.keys(onMap.value).length) n++;
   if (!inputs.value.length) n++;
   if (!tests.value.length) n++;
   return n;
 });
-const unconfirmed = computed(() => STATE_KEYS.filter(([k]) => isDefaultText(st.value[k])).length);
+const unconfirmed = computed(() => props.variant ? 0 : STATE_KEYS.filter(([k]) => isDefaultText(st.value[k])).length);
 
 const newDo = ref('');
 const newDont = ref('');
@@ -81,7 +82,7 @@ function addFree(i: number) {
 <template>
   <div class="more">
     <button class="more-head" :aria-expanded="open" @click="open = !open">
-      <Icon :name="open ? 'chevron-down' : 'chevron-right'" />
+      <Icon name="chevron-right" class="chev-r" :class="{ open }" />
       <b>更多</b><span class="lt">可选，写代码前再补</span>
       <span class="sp" />
       <span v-if="emptyCount" class="badge">还空 {{ emptyCount }} 项</span>
@@ -91,10 +92,12 @@ function addFree(i: number) {
     <div v-if="!open" class="more-chips">
       <span class="chip" :class="{ on: doList.length || dontList.length }">提示词</span>
       <span class="chip" :class="{ on: messages.length }">提示文案</span>
-      <span class="chip" :class="{ on: STATE_KEYS.some(([k]) => st[k]), def: unconfirmed }">状态</span>
-      <span class="chip" :class="{ on: Object.keys(onMap).length }">返回行为</span>
-      <span class="chip" :class="{ on: inputs.length }">输入规则</span>
-      <span class="chip" :class="{ on: tests.length }">测试</span>
+      <template v-if="!variant">
+        <span class="chip" :class="{ on: STATE_KEYS.some(([k]) => st[k]), def: unconfirmed }">状态</span>
+        <span class="chip" :class="{ on: Object.keys(onMap).length }">返回行为</span>
+        <span class="chip" :class="{ on: inputs.length }">输入规则</span>
+        <span class="chip" :class="{ on: tests.length }">测试</span>
+      </template>
     </div>
 
     <div v-if="open" class="more-body">
@@ -132,7 +135,7 @@ function addFree(i: number) {
       </div>
 
       <!-- states -->
-      <div class="mg">
+      <div v-if="!variant" class="mg">
         <div class="mini-cap">状态 <small>states</small></div>
         <div v-for="[k, label] in STATE_KEYS" :key="k" class="st-row">
           <span class="st-k">{{ label }}<small class="mono">{{ k }}</small></span>
@@ -145,7 +148,7 @@ function addFree(i: number) {
       </div>
 
       <!-- on -->
-      <div class="mg">
+      <div v-if="!variant" class="mg">
         <div class="mini-cap">返回行为 <small>on</small></div>
         <div v-for="[k, label] in ON_KEYS" :key="k" class="on-row">
           <span class="st-k">{{ label }}<small class="mono">{{ k }}</small></span>
@@ -161,7 +164,7 @@ function addFree(i: number) {
       </div>
 
       <!-- inputs -->
-      <div class="mg">
+      <div v-if="!variant" class="mg">
         <div class="mini-cap">输入规则 <small>inputs</small></div>
         <div v-for="(it, i) in inputs" :key="i" class="inp-row">
           <div class="lrow">
@@ -178,7 +181,7 @@ function addFree(i: number) {
       </div>
 
       <!-- tests -->
-      <div class="mg">
+      <div v-if="!variant" class="mg">
         <div class="mini-cap">测试 <small>tests</small></div>
         <div v-for="(t, i) in tests" :key="i" class="lrow">
           <span class="no">{{ i + 1 }}</span>

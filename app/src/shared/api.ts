@@ -113,6 +113,12 @@ export interface SaApi {
   /** 建包时存的拼图缩略图；没有返回 null */
   recentThumb(dir: string): Promise<Uint8Array | null>;
   listTrunkDirs(repo: string, rel: string): Promise<string[]>;
+  /** 选已有页面文件的树：repo 内某目录的子目录（'' = 根；根下隐藏非代码目录） */
+  listTrunkPickDirs(repo: string, rel: string): Promise<string[]>;
+  /** 列 repo 内某目录下的 .swift 文件名（只读，选「工程里已有的页面」用） */
+  listTrunkFiles(repo: string, rel: string): Promise<string[]>;
+  /** 读 repo 下某个 .swift / .h / .m 文件里的类名；不合法路径或读不到返回 [] */
+  readTrunkClasses(repo: string, rel: string): Promise<string[]>;
   /** specText 非空时同时写回 spec.yaml（画布里改过的内容） */
   save(dir: string, canvas: CanvasFile, specText: string | null): Promise<SaveResult>;
   /** 对内存里的 spec 文本跑三道门检查，并核对各页面草稿图文件是否还在 */
@@ -140,6 +146,8 @@ export interface SaApi {
   revealInFinder(path: string): Promise<void>;
   openInEditor(path: string): Promise<void>;
   setDirty(dirty: boolean, title: string): Promise<void>;
+  /** 红绿灯按钮位置：canvas = 对齐画布顶栏浮岛；default = 开始页 */
+  setTrafficLights(mode: 'canvas' | 'default'): Promise<void>;
   closeNow(): Promise<void>;
   onMenu(cb: (a: MenuAction) => void): () => void;
   homeDir(): Promise<string>;

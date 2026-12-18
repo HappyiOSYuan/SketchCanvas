@@ -118,3 +118,40 @@ describe.skipIf(!HAS)('返回线：合并与标签', () => {
     expect(bad).toBe(0);
   });
 });
+
+describe('多种展示：分组框与卡片数据', () => {
+  const spec = {
+    version: 1,
+    module: { name: 'm', repo: '/x', dir: 'd', prefix: 'P' },
+    screens: [
+      { id: 'A', kind: 'swiftui', draft: 'none' },
+      { id: 'V1', variant_of: 'A', when: '已领够', draft: 'drafts/V1.png' },
+      { id: 'V2', variant_of: 'A', when: '', draft: 'none' },
+      { id: 'B', kind: 'swiftui', draft: 'none' },
+      { id: 'Orphan', variant_of: 'Nope', when: 'x' },
+    ],
+    links: [{ from: 'B', trigger: 't', action: 'push', to: 'V1' }],
+  } as unknown as Spec;
+  const pos = { A: { x: 0, y: 0 }, V1: { x: 300, y: 40 }, V2: { x: 600, y: 0 }, B: { x: 0, y: 400 }, Orphan: { x: 900, y: 0 } };
+  it('主页面 + 展示页圈成一个框，标签带种数；主页面不存在的不画', () => {
+    const boxes = flowBoxes(spec, pos).filter((b) => b.kind === 'variants');
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toMatchObject({ id: 'variants:A', name: 'A', count: 3 });
+    expect(boxes[0].x).toBeLessThan(0);
+    expect(boxes[0].x + boxes[0].w).toBeGreaterThan(600 + PAGE_W);
+    expect(boxes[0].y + boxes[0].h).toBeGreaterThan(40 + PAGE_H);
+  });
+  it('没有展示页时不出框；拖动后位置变了框跟着变', () => {
+    expect(flowBoxes({ ...spec, screens: spec.screens.slice(0, 1) } as Spec, pos)).toEqual([]);
+    const a = flowBoxes(spec, pos).find((b) => b.id === 'variants:A')!;
+    const b = flowBoxes(spec, { ...pos, V2: { x: 900, y: 100 } }).find((x) => x.id === 'variants:A')!;
+    expect(b.w).toBeGreaterThan(a.w);
+  });
+  it('卡片数据：展示页带 variant 标记，普通页为 null；连线可以指向展示页', () => {
+    const g = buildGraph(spec, { nodes: {} }, { findings: [], draftMissing: new Set() });
+    const d = (id: string) => (g.nodes.find((n) => n.id === id)!.data as { variant: { of: string; when: string } | null });
+    expect(d('V1').variant).toEqual({ of: 'A', when: '已领够' });
+    expect(d('A').variant).toBeNull();
+    expect(g.edges.some((e) => e.target === 'V1')).toBe(true);
+  });
+});

@@ -1,4 +1,5 @@
 import { onBeforeUnmount, onMounted, reactive, ref, type Ref } from 'vue';
+import { useReducedMotion } from './useReducedMotion';
 
 /**
  * 全屏看图的滚轮缩放 + 拖拽平移（ImageViewer、PdfImportDialog 共用）。
@@ -10,12 +11,24 @@ export function useZoomPan(open: Ref<boolean>, close: () => void) {
   const zx = ref(0); // 图中心相对窗口中心的平移
   const zy = ref(0);
   const zDrag = ref(false);
+  /** 离散缩放（双击 1:1 / 适应按钮）期间挂 .z-anim，图片 transform 走 300ms 缓动；滚轮、拖动立刻摘掉，保持跟手 */
+  const zAnim = ref(false);
+  const reduced = useReducedMotion();
+  let animTimer: ReturnType<typeof setTimeout> | undefined;
+  const endAnim = () => { clearTimeout(animTimer); zAnim.value = false; };
+  const startAnim = () => {
+    if (reduced.value) return;
+    zAnim.value = true;
+    clearTimeout(animTimer);
+    animTimer = setTimeout(() => { zAnim.value = false; }, 310);
+  };
   let zMoved = false;
   let zPtr: { id: number; x: number; y: number } | null = null;
 
   const fitK = () => (nat.w ? Math.min((window.innerWidth - 120) / nat.w, (window.innerHeight - 120) / nat.h) : 1);
   const maxK = () => Math.max(4, fitK() * 8);
-  function zFit() { zk.value = fitK(); zx.value = 0; zy.value = 0; }
+  function zFitNow() { zk.value = fitK(); zx.value = 0; zy.value = 0; }
+  function zFit() { startAnim(); zFitNow(); }
   /** 以窗口坐标 (px,py) 为中心缩放到 k */
   function zoomAt(k: number, px: number, py: number) {
     const k2 = Math.min(maxK(), Math.max(fitK(), k));
@@ -27,16 +40,17 @@ export function useZoomPan(open: Ref<boolean>, close: () => void) {
     zk.value = k2;
     if (k2 <= fitK() * 1.001) { zx.value = 0; zy.value = 0; }
   }
-  function zOne(px = window.innerWidth / 2, py = window.innerHeight / 2) { zoomAt(1, px, py); }
+  function zOne(px = window.innerWidth / 2, py = window.innerHeight / 2) { startAnim(); zoomAt(1, px, py); }
   /** 换图 / 重新打开：等新图加载完再 fit */
   function reset() { nat.w = 0; }
   function onLoad(e: Event) {
     const im = e.target as HTMLImageElement;
     nat.w = im.naturalWidth; nat.h = im.naturalHeight;
-    zFit();
+    zFitNow();
   }
   function onWheel(e: WheelEvent) {
     if (!nat.w) return;
+    endAnim();
     // 滚轮 = 以鼠标处为中心缩放（平移靠拖拽）；触控板 pinch 带 ctrlKey、增量小，系数放大
     const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
     zoomAt(zk.value * Math.exp(-d * (e.ctrlKey ? 0.01 : 0.002)), e.clientX, e.clientY);
@@ -44,6 +58,7 @@ export function useZoomPan(open: Ref<boolean>, close: () => void) {
   function onDown(e: PointerEvent) {
     zPtr = { id: e.pointerId, x: e.clientX, y: e.clientY };
     zMoved = false;
+    endAnim();
   }
   function onMove(e: PointerEvent) {
     if (!zPtr || zPtr.id !== e.pointerId) return;
@@ -71,9 +86,9 @@ export function useZoomPan(open: Ref<boolean>, close: () => void) {
   function onDbl(e: MouseEvent) {
     if (zk.value > fitK() * 1.01) zFit(); else zOne(e.clientX, e.clientY);
   }
-  const onResize = () => { if (open.value && zk.value <= fitK() * 1.001) zFit(); };
+  const onResize = () => { if (open.value && zk.value <= fitK() * 1.001) zFitNow(); };
   onMounted(() => window.addEventListener('resize', onResize));
-  onBeforeUnmount(() => window.removeEventListener('resize', onResize));
+  onBeforeUnmount(() => { window.removeEventListener('resize', onResize); clearTimeout(animTimer); });
 
-  return { nat, zk, zx, zy, zDrag, zFit, zOne, reset, onLoad, onWheel, onDown, onMove, onUp, onBgClick, onDbl };
+  return { nat, zk, zx, zy, zDrag, zAnim, zFit, zOne, reset, onLoad, onWheel, onDown, onMove, onUp, onBgClick, onDbl };
 }

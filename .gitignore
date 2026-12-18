@@ -14,6 +14,7 @@ docs/SPEC_FORMAT.internal.md
 .sop/
 .agents/
 skill/SKILL.md
+skill/SKILL.html
 spec-core/report.md
 
 # 内部协作约定（含公司工程边界）

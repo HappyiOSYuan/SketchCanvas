@@ -9,7 +9,7 @@ const emit = defineEmits<{ close: [] }>();
 const i = ref(Math.min(Math.max(props.start ?? 0, 0), Math.max(props.srcs.length - 1, 0)));
 const go = (d: number) => { i.value = (i.value + d + props.srcs.length) % props.srcs.length; };
 const opened = ref(true);
-const { nat, zk, zx, zy, zDrag, zFit, zOne, reset, onLoad, onWheel, onDown, onMove, onUp, onBgClick, onDbl } = useZoomPan(opened, () => emit('close'));
+const { nat, zk, zx, zy, zDrag, zAnim, zFit, zOne, reset, onLoad, onWheel, onDown, onMove, onUp, onBgClick, onDbl } = useZoomPan(opened, () => emit('close'));
 watch(i, reset);
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); emit('close'); }
@@ -22,7 +22,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 
 <template>
   <div class="viewer-mask" :class="{ grabbing: zDrag }" role="dialog" :aria-label="title ?? '查看图片'" @wheel.prevent="onWheel" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp" @click="onBgClick">
-    <img v-if="srcs.length" :src="srcs[i]" class="viewer-img" draggable="false" alt="" :style="{ visibility: nat.w ? 'visible' : 'hidden', width: nat.w + 'px', height: nat.h + 'px', transform: `translate(${zx}px, ${zy}px) scale(${zk})` }" @load="onLoad" @dblclick="onDbl" />
+    <img v-if="srcs.length" :key="i" :src="srcs[i]" class="viewer-img" :class="{ 'z-anim': zAnim, loaded: nat.w > 0 }" draggable="false" alt="" :style="{ visibility: nat.w ? 'visible' : 'hidden', width: nat.w + 'px', height: nat.h + 'px', transform: `translate(${zx}px, ${zy}px) scale(${zk})` }" @load="onLoad" @dblclick="onDbl" />
     <div class="viewer-bar" @pointerdown.stop @click.stop @dblclick.stop>
       <button v-if="srcs.length > 1" class="btn sm" aria-label="上一张" @click="go(-1)"><Icon name="chevron-right" style="transform: rotate(180deg)" /></button>
       <span class="viewer-cap">{{ title ?? '' }}<template v-if="srcs.length > 1"> {{ i + 1 }} / {{ srcs.length }}</template></span>

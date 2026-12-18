@@ -6,4 +6,6 @@ import { installImeGuard } from './lib/ime';
 import './styles.css';
 
 installImeGuard(document);
+// 截图模式：关掉全部动效，截到的是终态
+if (new URLSearchParams(location.search).get('shot') === '1' && new URLSearchParams(location.search).get('motion') !== '1') document.documentElement.classList.add('no-motion');
 createApp(App).mount('#app');

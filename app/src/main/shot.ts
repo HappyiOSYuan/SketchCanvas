@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { app, nativeImage } from 'electron';
 import type { BrowserWindow } from 'electron';
+import { parseDocument } from 'yaml';
 import { createPackage } from './create';
 import { openPackage } from './project';
 import { addRecent } from './recent';
@@ -64,6 +65,9 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
     return dst;
   };
   const w05 = copy('demo-05');
+  const w16 = copy('demo-16');
+  const w18 = copy('demo-18');
+  const w18b = copy('demo-18b');
   const w06 = copy('demo-06');
   const w07 = copy('demo-day0');
   writeFileSync(join(w07, 'spec.yaml'), stripApis(readFileSync(join(example, 'spec.yaml'), 'utf8')));
@@ -75,6 +79,12 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
   const w13a = copy('demo-13a');
   const w13b = copy('demo-13b');
   const w13c = copy('demo-13c');
+  const w15 = build15(bundles, example);
+  const w19 = build19(bundles, example, 'demo-19', true);
+  const w19b = build19(bundles, example, 'demo-19b', false);
+  const w20 = build20(bundles, example);
+  const w21 = build21(bundles, example);
+  const w22 = build22(bundles, example);
   const openSplit = `return await window.__sa.openSplit('${sheetBase64(example)}')`;
 
   const shots: Shot[] = [
@@ -93,7 +103,30 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
       file: 'app-shot-03-ocr.png', w: 1440, h: 900, open: c03b.dir,
       steps: [`window.__sa.paste('${png03}')`, 'await new Promise((r) => setTimeout(r, 2500))', 'window.__sa.finishRename()', 'window.__sa.fit()'],
     } satisfies Shot] : []),
+    { file: 'app-shot-16-align-guides.png', w: 1440, h: 900, open: w16, steps: ['await window.__sa.fit()', 'return `guides: ${window.__sa.showGuides()}`'] },
+    {
+      // 中间帧：真点一张页面卡，浮卡从卡片长出来；动画停在一半（这一张不加 no-motion）
+      file: 'app-shot-17-grow-mid.png', w: 1440, h: 900, open: w05, query: { motion: '1' },
+      steps: [`const n = document.querySelector('.vue-flow__node'); n.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); n.click(); await new Promise((r) => setTimeout(r, 60)); const as = document.getAnimations().filter((a) => a.effect?.getTiming().duration); as.forEach((a) => { a.pause(); a.currentTime = 70; }); return 'grow animations: ' + as.length`],
+    },
+    {
+      file: 'app-shot-18-blank-page.png', w: 1440, h: 900, open: w18,
+      steps: [`document.querySelector('[data-test="add-page"]').click(); await new Promise((r) => setTimeout(r, 400)); window.__sa.finishRename(); window.__sa.openSheet('Page1'); await new Promise((r) => setTimeout(r, 700)); window.__sa.flush(); await new Promise((r) => setTimeout(r, 600)); document.querySelector('[data-test="draft-none-on"]')?.scrollIntoView({ block: 'center' }); return window.__sa.state().screens.join(',')`],
+    },
+    {
+      file: 'app-shot-18b-draft-none.png', w: 1440, h: 900, open: w18b,
+      steps: [`document.querySelector('[data-test="add-page"]').click(); await new Promise((r) => setTimeout(r, 400)); window.__sa.finishRename(); window.__sa.openSheet('Page1'); await new Promise((r) => setTimeout(r, 700)); document.querySelector('[data-test="draft-none-on"]').click(); await new Promise((r) => setTimeout(r, 500)); document.querySelector('[data-test="draft-none-note"]')?.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); return 'ok'`],
+    },
     { file: 'app-shot-05.png', w: 1440, h: 900, open: w05, steps: [`window.__sa.openSheet('NoteList', 'api')`] },
+    {
+      // 真点页面卡（动效开着）等动画播完：详情面板必须可见
+      file: 'app-shot-17b-click-open.png', w: 1440, h: 900, open: w05, query: { motion: '1' },
+      steps: [`await new Promise((r) => setTimeout(r, 2500)); const n0 = [...document.querySelectorAll('.vue-flow__node-page')].find((x) => x.textContent.includes('NoteList')) ?? document.querySelector('.vue-flow__node-page'); const r = n0.getBoundingClientRect(); const cx = r.left + 40, cy = r.top + 60; const n = document.elementFromPoint(cx, cy); const hit = n.closest('.vue-flow__node')?.className + ' / ' + n.className; const o = { bubbles: true, clientX: cx, clientY: cy, button: 0, pointerId: 1, isPrimary: true, view: window }; n.dispatchEvent(new PointerEvent('pointerdown', o)); n.dispatchEvent(new MouseEvent('mousedown', o)); n.dispatchEvent(new PointerEvent('pointerup', o)); n.dispatchEvent(new MouseEvent('mouseup', o)); n.dispatchEvent(new MouseEvent('click', o)); await new Promise((r) => setTimeout(r, 1500)); const sh = document.querySelector('.sheet'); const cs = sh ? getComputedStyle(sh) : null; return 'hit=' + hit + ' sheetId=' + window.__sa.state().sheetId + ' sheet=' + !!sh + ' op=' + (cs && cs.opacity) + ' tf=' + (cs && cs.transform) + ' anims=' + document.getAnimations().length`],
+    },
+    {
+      file: 'app-shot-23-api-multi.png', w: 1440, h: 900, open: w05,
+      steps: [`window.__sa.openSheet('NoteList', 'api'); await new Promise((r) => setTimeout(r, 600)); document.querySelector('[data-focus="api-pick"]').click(); await new Promise((r) => setTimeout(r, 500)); const rows = [...document.querySelectorAll('.pk-row:not(:disabled)')]; rows[0]?.click(); rows[1]?.click(); await new Promise((r) => setTimeout(r, 300)); return String(rows.length)`],
+    },
     { file: 'app-shot-06.png', w: 1440, h: 900, open: w06, steps: [`window.__sa.openLinkBetween('NoteDetail', 'NoteEdit')`] },
     { file: 'app-shot-07.png', w: 1440, h: 900, open: w07, steps: ['window.__sa.openTodo()', `window.__sa.focusFinding('S02')`] },
     { file: 'app-shot-08.png', w: 1440, h: 900, open: w07, steps: [`window.__sa.openDialog('apis')`] },
@@ -111,6 +144,25 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
       file: 'app-shot-13d-overview-zoom.png', w: 1440, h: 900, open: copy('demo-13d'),
       steps: [openSplit, 'await window.__sa.confirmSplit()', 'window.__sa.openOverview(); await new Promise((r) => setTimeout(r, 800))', `const m = document.querySelector('.viewer-mask'); for (let n = 0; n < 8; n++) m?.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: 720, clientY: 450, bubbles: true, cancelable: true })); await new Promise((r) => setTimeout(r, 200)); return document.querySelector('.viewer-pct')?.textContent ?? 'no viewer'`],
     },
+    { file: 'app-shot-15-existing-page.png', w: 1440, h: 900, open: w15, steps: [`window.__sa.openSheet('NoteDetail', 'basic')`] },
+    {
+      file: 'app-shot-15b-existing-autoname.png', w: 1440, h: 900, open: w15,
+      steps: [
+        `await window.__sa.rename('NoteDetail', 'Page1'); window.__sa.pickExisting('Page1', 'Modules/便签/Shared/GFNoteSheetVC.swift', 'GFNoteSheetVC'); await new Promise((r) => setTimeout(r, 600)); window.__sa.openSheet('NoteSheet', 'basic'); await new Promise((r) => setTimeout(r, 300)); document.querySelector('[aria-label="移除这个接口"]')?.click(); await new Promise((r) => setTimeout(r, 400)); document.querySelector('[data-test="api-ex-hint"]')?.scrollIntoView(); return window.__sa.state().screens.join(',')`,
+      ],
+    },
+    {
+      file: 'app-shot-19-variants.png', w: 1440, h: 900, open: w19,
+      steps: [`window.__sa.openSheet('NoteDetailV2', 'basic'); await new Promise((r) => setTimeout(r, 700)); await window.__sa.fit(); return window.__sa.state().screens.join(',')`],
+    },
+    {
+      file: 'app-shot-19b-dup-name.png', w: 1440, h: 900, open: w19b,
+      steps: [`window.__sa.openSheet('Page9', 'basic'); await new Promise((r) => setTimeout(r, 700)); const i = document.querySelector('[data-focus="basic-first"]'); i.focus(); i.value = 'NoteDetail'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new FocusEvent('blur')); await new Promise((r) => setTimeout(r, 500)); document.querySelector('[data-test="dup-to-variant"]')?.scrollIntoView({ block: 'center' }); return document.querySelector('[data-test="dup-to-variant"]')?.textContent ?? 'no dup button'`],
+    },
+    ...[['20a-deal-stack', 150], ['20b-deal-mid', 760]].map(([n, at]) => ({ file: `app-shot-${n}.png`, w: 1440, h: 900, open: w20, query: { motion: '1', dealAt: String(at) } }) satisfies Shot),
+    { file: 'app-shot-20c-deal-end.png', w: 1440, h: 900, open: w20, query: { motion: '1' }, steps: ['await new Promise((r) => setTimeout(r, 2200)); const cards = [...document.querySelectorAll(".vue-flow__node-page")].map((n) => n.getBoundingClientRect()); const bad = [...document.querySelectorAll(".vue-flow__edge-path")].filter((p) => { const r = p.getBoundingClientRect(); return !cards.some((c) => r.left < c.right + 16 && c.left < r.right + 16 && r.top < c.bottom + 16 && c.top < r.bottom + 16); }).length; const overlap = cards.filter((a, i) => cards.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)).length; return `deal anims: ${document.getAnimations().filter((a) => a.effect?.getTiming().duration > 500).length}; edges misplaced: ${bad}; overlapping cards: ${overlap}`'] },
+    { file: 'app-shot-21-link-colors.png', w: 1440, h: 900, open: w21, steps: ['await window.__sa.fit(); return \'ok\''] },
+    { file: 'app-shot-22-pop-infer.png', w: 1440, h: 900, open: w22, steps: ['await window.__sa.fit(); return \'ok\''] },
     { file: 'app-shot-13c-attachments.png', w: 1440, h: 900, open: w13c, steps: [openSplit, 'await window.__sa.confirmSplit()', 'return `浮卡：${window.__sa.openFirstAttached()}`'] },
   ];
 
@@ -272,6 +324,72 @@ function build12(bundles: string, example: string): string {
   writeFileSync(join(r.dir, 'spec.yaml'), `version: 1\n\nmodule:\n  name: 近距\n  repo: ${repo}\n  dir: Modules/近距\n  prefix: Close\n\nscreens:\n${ids.map(page).join('')}\nlinks:\n  - { from: NoteList, trigger: 行点击, action: push, to: NoteDetail }\n`);
   writeFileSync(join(r.dir, 'canvas.json'), JSON.stringify({ nodes: { NoteList: { x: 0, y: 0 }, NoteDetail: { x: 250, y: 0 } } }));
   return r.dir;
+}
+
+/** 15：把 NoteDetail 改成「工程里已有 · 要改」的页面（repo 指向 bundles 里的假工程，里面放一个有两个类的 .swift）。 */
+function build15(bundles: string, example: string): string {
+  const dst = join(bundles, 'demo-15');
+  cpSync(example, dst, { recursive: true });
+  const repo = join(bundles, 'repo-15');
+  mkdirSync(join(repo, 'Modules', '便签', 'Shared'), { recursive: true });
+  writeFileSync(join(repo, 'Modules', '便签', 'Shared', 'GFNoteSheetVC.swift'), 'final class GFNoteSheetVC: UIViewController {}\nstruct GFNoteSheetHeader {}\n');
+  const doc = parseDocument(readFileSync(join(dst, 'spec.yaml'), 'utf8'));
+  doc.setIn(['module', 'repo'], repo);
+  const i = (doc.getIn(['screens']) as { items: { get(k: string): unknown }[] }).items.findIndex((x) => x.get('id') === 'NoteDetail');
+  doc.setIn(['screens', i, 'existing'], { file: 'Modules/便签/Shared/GFNoteSheetVC.swift', class: 'GFNoteSheetVC', change: 'modify' });
+  doc.setIn(['screens', i, 'note'], '确认按钮点击后多弹一个提示');
+  writeFileSync(join(dst, 'spec.yaml'), String(doc));
+  return dst;
+}
+
+/** 20：demo + 9 张页面（共 12 张、有连线），用来看叠摞→发牌入场。 */
+function build20(bundles: string, example: string): string {
+  const dst = join(bundles, 'demo-20');
+  cpSync(example, dst, { recursive: true });
+  const doc = parseDocument(readFileSync(join(dst, 'spec.yaml'), 'utf8'));
+  const drafts = ['NoteList', 'NoteDetail', 'NoteEdit'];
+  for (let i = 1; i <= 9; i++) doc.addIn(['screens'], doc.createNode({ id: `Extra${i}`, draft: `drafts/${drafts[i % 3]}.png` }));
+  doc.addIn(['links'], doc.createNode({ from: 'NoteList', trigger: '点击更多', action: 'push', to: 'Extra1' }));
+  doc.addIn(['links'], doc.createNode({ from: 'Extra1', trigger: '点击', action: 'push', to: 'Extra2' }));
+  writeFileSync(join(dst, 'spec.yaml'), String(doc));
+  return dst;
+}
+
+/** 19：NoteDetail 的两种展示页（+ 一条指向展示页的连线）；withNames=false 时只加一张还叫 Page9 的新页，用来演示改名撞名。 */
+function build19(bundles: string, example: string, name: string, withNames: boolean): string {
+  const dst = join(bundles, name);
+  cpSync(example, dst, { recursive: true });
+  const doc = parseDocument(readFileSync(join(dst, 'spec.yaml'), 'utf8'));
+  if (withNames) {
+    doc.addIn(['screens'], doc.createNode({ id: 'NoteDetailV2', variant_of: 'NoteDetail', when: '详情接口返回 deleted=1，显示「便签已删除」', draft: 'drafts/NoteEdit.png' }));
+    doc.addIn(['screens'], doc.createNode({ id: 'NoteDetailV3', variant_of: 'NoteDetail', when: '内容为空', draft: 'drafts/NoteList.png', note: '只显示标题，正文区域留白' }));
+    doc.addIn(['links'], doc.createNode({ from: 'NoteList', trigger: '点击已删除的便签行', action: 'push', to: 'NoteDetailV2' }));
+  } else {
+    doc.addIn(['screens'], doc.createNode({ id: 'Page9', kind: 'swiftui', draft: 'drafts/NoteEdit.png', design: 'direct', apis: 'none' }));
+  }
+  writeFileSync(join(dst, 'spec.yaml'), String(doc));
+  return dst;
+}
+
+/** 21：NoteList ⇄ NoteDetail 之间三条线（去两条不同触发、回一条 pop），看配色和错开。 */
+function build21(bundles: string, example: string): string {
+  const dst = join(bundles, 'demo-21');
+  cpSync(example, dst, { recursive: true });
+  const doc = parseDocument(readFileSync(join(dst, 'spec.yaml'), 'utf8'));
+  doc.addIn(['links'], doc.createNode({ from: 'NoteList', trigger: '点击搜索结果', action: 'push', to: 'NoteDetail' }));
+  doc.addIn(['links'], doc.createNode({ from: 'NoteDetail', trigger: '导航栏返回', action: 'pop', to: 'NoteList' }));
+  writeFileSync(join(dst, 'spec.yaml'), String(doc));
+  return dst;
+}
+
+/** 22：NoteDetail 一条没写 to 的 pop，画布推断回到 NoteList。 */
+function build22(bundles: string, example: string): string {
+  const dst = join(bundles, 'demo-22');
+  cpSync(example, dst, { recursive: true });
+  const doc = parseDocument(readFileSync(join(dst, 'spec.yaml'), 'utf8'));
+  doc.addIn(['links'], doc.createNode({ from: 'NoteDetail', trigger: '返回列表', action: 'pop' }));
+  writeFileSync(join(dst, 'spec.yaml'), String(doc));
+  return dst;
 }
 
 /** 11b：spec.yaml 解析失败的包（缩进被破坏）。 */

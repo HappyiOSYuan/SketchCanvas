@@ -8,15 +8,17 @@ import type { ApiDoc, ApiRef, CanvasFile, Finding, GateChecks, Link, PackageData
 import { decideExternal } from './lib/externalChange';
 import { parseS04, whenFor } from './lib/findings';
 import { inTrunkSpecs, kickoffCommand } from './lib/kickoff';
-import { PAGE_H, PAGE_W } from './lib/graph';
+import { GRID, alignRows, alignSnap } from './lib/align';
+import { cardHeight, setDraftAspect } from './lib/draftSize';
+import { PAGE_H, PAGE_W, pageHeights } from './lib/graph';
 import { History } from './lib/history';
 import { applyOcrTitle } from './lib/ocrTitle';
 import type { FileMove, Positions, Snap } from './lib/history';
 import { summarizeReadiness } from './lib/readiness';
 import { gridOf, readingOrder } from './lib/splitSheet';
 import {
-  ID_RE, addAttachmentPatches, addLinkPatches, addOverviewPatches, removeAttachmentPatches, addScreenPatches, appendTo, confirmAllPatches, delPath, removeIndices, removeLinkPatches, removeScreenInfo, removeScreenPatches,
-  renameScreenPatches, replaceLinkPatches, screenDel, screenIndex, screenSet, setPath, uniqueId,
+  ID_RE, blankScreen, isPlaceholderId, pageIdFromClass, addAttachmentPatches, addLinkPatches, addOverviewPatches, removeAttachmentPatches, addScreenPatches, appendTo, confirmAllPatches, delPath, removeIndices, removeLinkPatches, removeScreenInfo, removeScreenPatches,
+  renameScreenPatches, replaceLinkPatches, clearVariantPatches, isVariant, removalGroup, setVariantPatches, variantIdFor, variantIdsOf, screenDel, screenIndex, screenSet, setPath, uniqueId,
 } from './lib/specEdit';
 import type { YamlPath } from '../../main/saveSpec';
 
@@ -517,6 +519,26 @@ export async function createPageFromImage(png: Uint8Array, at: Pt): Promise<stri
   return id;
 }
 
+/** 手动新建空白页（不导入图片）：无 draft 字段，建完进入改名；一步撤销。 */
+export function createBlankPage(at: Pt): string | null {
+  if (!store.pkg) return null;
+  const id = uniqueId(screenIds.value, 'Page');
+  const ok = commit(`新建页面 ${id}`, addScreenPatches(store.spec, blankScreen(id)), { positions: { [id]: { x: Math.round(at.x), y: Math.round(at.y) } } });
+  if (!ok) return null;
+  store.kindDefault = [...store.kindDefault, id];
+  store.ui.selectedNode = id;
+  store.ui.renamingId = id;
+  store.ui.sheetId = null;
+  store.ui.popover = null;
+  return id;
+}
+
+/** 「本页无草稿图」开关：开 = draft: none（note 必填由设计门检查）；关 = 去掉 draft 字段，回到缺图状态。 */
+export function setDraftNone(id: string, on: boolean): boolean {
+  const patches = on ? screenSet(store.spec, id, ['draft'], 'none') : screenDel(store.spec, id, ['draft']);
+  return commit(on ? `${id} 标记无草稿图` : `${id} 取消无草稿图`, patches);
+}
+
 const pad2 = (n: number) => String(n).padStart(2, '0');
 /** 本地时间 yyyyMMdd-HHmmss：一次拆图 / 一次粘贴附图共用一个，用来给图片文件命名。 */
 export function timeStamp(d = new Date()): string {
@@ -577,12 +599,21 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
   const colRank = rankOf(pageIdx.map((i) => g[i].col));
   const GAP_X = 160;
   const GAP_Y = 120;
-  const existing = screenIds.value.flatMap((id) => (store.positions[id] ? [store.positions[id]] : []));
+  // 新页面卡高按各自截图的宽高比；已有页面用缓存里的真实卡高
+  const newH = new Map(pageIdx.map((i) => [ids.get(i)!, cardHeight(parts[i].w > 0 && parts[i].h > 0 ? parts[i].h / parts[i].w : undefined)]));
+  for (const i of pageIdx) if (parts[i].w > 0 && parts[i].h > 0) setDraftAspect(draftRelOf(ids.get(i)!), parts[i].w, parts[i].h);
+  const oldH = pageHeights(store.spec);
+  const existing = screenIds.value.flatMap((id) => (store.positions[id] ? [{ ...store.positions[id], h: oldH.get(id) ?? PAGE_H }] : []));
+  // 每一行的行高 = 该行最高的卡；rowTop[r] = 第 r 行相对起点的纵向偏移
+  const rowH: number[] = Array(rowRank.size).fill(0);
+  for (const i of pageIdx) { const r = rowRank.get(g[i].row)!; rowH[r] = Math.max(rowH[r], newH.get(ids.get(i)!)!); }
+  const rowTop = rowH.map((_, r) => rowH.slice(0, r).reduce((a, h) => a + h + GAP_Y, 0));
+  const totalH = rowH.reduce((a, h) => a + h, 0) + (rowH.length - 1) * GAP_Y;
   const nCols = colRank.size;
   const nRows = rowRank.size;
   const anchor = existing.length
     ? { x: Math.max(...existing.map((p) => p.x)) + PAGE_W + GAP_X, y: Math.min(...existing.map((p) => p.y)) }
-    : { x: input.center.x - (nCols * PAGE_W + (nCols - 1) * GAP_X) / 2, y: input.center.y - (nRows * PAGE_H + (nRows - 1) * GAP_Y) / 2 };
+    : { x: input.center.x - (nCols * PAGE_W + (nCols - 1) * GAP_X) / 2, y: input.center.y - totalH / 2 };
   const positions: Record<string, Pt> = {};
   const newIds: string[] = [];
   const patches: SpecPatch[] = [];
@@ -598,10 +629,22 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
     patches.push({ path: ['screens', base + k], value: s });
     positions[id] = {
       x: Math.round(anchor.x + colRank.get(g[i].col)! * (PAGE_W + GAP_X)),
-      y: Math.round(anchor.y + rowRank.get(g[i].row)! * (PAGE_H + GAP_Y)),
+      y: Math.round(anchor.y + rowTop[rowRank.get(g[i].row)!]),
     };
     newIds.push(id);
   });
+  // 整理成行（顶边对齐、取整、间距不小于 GAP_X），再把整组对已有页面做一次对齐吸附（只吸附，不动已有节点）
+  const placed = alignRows(newIds.map((id) => ({ ...positions[id], w: PAGE_W, h: newH.get(id)! })), GRID, GAP_X);
+  newIds.forEach((id, k) => { positions[id] = placed[k]; });
+  if (existing.length) {
+    const x0 = Math.min(...placed.map((p) => p.x));
+    const y0 = Math.min(...placed.map((p) => p.y));
+    const box = { x: x0, y: y0, w: Math.max(...placed.map((p) => p.x)) + PAGE_W - x0, h: Math.max(...placed.map((p, k) => p.y + newH.get(newIds[k])!)) - y0 };
+    const r = alignSnap(box, existing.map((p) => ({ x: p.x, y: p.y, w: PAGE_W, h: p.h })), 6 / (store.viewport?.zoom || 1), GRID);
+    const dx = r.x >= x0 ? r.x - x0 : 0; // 只往远离已有页面的方向挪，保证间距不缩小
+    const dy = r.y - y0;
+    for (const id of newIds) positions[id] = { x: positions[id].x + dx, y: positions[id].y + dy };
+  }
   if (overviewRel) patches.push(...addOverviewPatches(store.spec, overviewRel));
   if (!commit(`拆图新建 ${newIds.length} 个页面`, patches, { positions })) return null;
 
@@ -708,21 +751,26 @@ export async function renameScreen(oldId: string, rawNext: string): Promise<stri
 
 export function deleteScreen(id: string, force = false) {
   const info = removeScreenInfo(store.spec, id);
+  const group = removalGroup(store.spec, id);
   const run = () => {
     const p = { ...store.positions };
     const before = snap();
-    delete p[id];
+    for (const g of group) delete p[g];
     commit(`删除页面 ${id}`, removeScreenPatches(store.spec, id), { positions: undefined });
     store.positions = p;
     const last = history.undoStack[history.undoStack.length - 1];
     if (last) { last.before = before; last.after = snap(); }
     const ui = store.ui;
-    if (ui.sheetId === id) ui.sheetId = null;
-    if (ui.selectedNode === id) ui.selectedNode = null;
+    if (ui.sheetId && group.includes(ui.sheetId)) ui.sheetId = null;
+    if (ui.selectedNode && group.includes(ui.selectedNode)) ui.selectedNode = null;
     ui.popover = null;
   };
-  if (!force && (info.links || info.entries)) {
-    const lines = [`会一起删掉 ${info.links} 条连线${info.entries ? `和 ${info.entries} 个入口` : ''}。`, '草稿图文件不会删，只从 spec 里移除；⌘Z 可以撤销。'];
+  if (!force && (info.links || info.entries || info.variants)) {
+    const lines = [
+      ...(info.variants ? [`它的 ${info.variants} 种展示（${variantIdsOf(store.spec, id).join('、')}）也会一起删除。`] : []),
+      ...(info.links || info.entries ? [`会一起删掉 ${info.links} 条连线${info.entries ? `和 ${info.entries} 个入口` : ''}。`] : []),
+      '草稿图文件不会删，只从 spec 里移除；⌘Z 可以撤销。',
+    ];
     store.ui.confirm = { title: `删除页面 ${id}？`, lines, okText: '删除', danger: true, run };
     return;
   }
@@ -737,6 +785,60 @@ export function confirmAllDefaults(id: string) {
 
 export function confirmKind(id: string) {
   store.kindDefault = store.kindDefault.filter((x) => x !== id);
+}
+
+/** 页面来源：new = 新建；existing = 工程里已有（先写空壳，等选文件）；variant = 某页的另一种展示（先写空壳，等选主页面）。 */
+export function setSource(id: string, source: 'new' | 'existing' | 'variant') {
+  const s = screenById(id);
+  if (!s) return;
+  const cur = isVariant(s) ? 'variant' : s.existing ? 'existing' : 'new';
+  if (cur === source) return;
+  if (source === 'variant') {
+    const n = variantIdsOf(store.spec, id).length;
+    if (n) { flash(`${id} 自己已有 ${n} 种展示，不能再当别的页面的展示`); return; }
+    commit(`${id} 来源：某页的另一种展示`, setVariantPatches(store.spec, id, ''));
+    return;
+  }
+  const patches = [...(cur === 'variant' ? clearVariantPatches(store.spec, id) : []), ...(cur === 'existing' ? screenDel(store.spec, id, ['existing']) : [])];
+  if (source === 'existing') patches.push(...screenSet(store.spec, id, ['existing'], { file: '', class: '', change: 'none' }));
+  commit(`${id} 来源：${source === 'existing' ? '工程里已有' : '新建'}`, patches);
+}
+/**
+ * 设为 main 的另一种展示（展示页的画布名还是 PageN 时，自动改成 <main>V2、V3…；forceRename = 无论叫什么都改，撞名捷径用）。
+ * 返回改名后的页面名。
+ */
+export async function setVariantOf(id: string, main: string, opts: { forceRename?: boolean; focusWhen?: boolean } = {}): Promise<string> {
+  const s = screenById(id);
+  const m = screenById(main);
+  if (!s || !m || main === id || isVariant(m)) return id;
+  if (variantIdsOf(store.spec, id).length) { flash(`${id} 自己已有展示，不能再当别的页面的展示`); return id; }
+  commit(`${id} 设为 ${main} 的另一种展示`, setVariantPatches(store.spec, id, main));
+  let now = id;
+  if (opts.forceRename || isPlaceholderId(id)) {
+    const next = variantIdFor(main, screenIds.value.filter((x) => x !== id));
+    if (next && next !== id && (await renameScreen(id, next)) === null) now = next;
+  }
+  if (opts.focusWhen) { store.ui.sheetFocus = 'variant-when'; store.ui.focusTick++; }
+  return now;
+}
+/** 展示页换主页面（不改名）。 */
+export function changeVariantMain(id: string, main: string) {
+  const m = screenById(main);
+  if (!screenById(id) || !m || main === id || isVariant(m)) return;
+  commit(`${id} 主页面改为 ${main}`, screenSet(store.spec, id, ['variant_of'], main));
+}
+/** 选好已有页面的文件和类（change 沿用原值，缺省只跳转）。 */
+export function setExistingPick(id: string, file: string, cls: string) {
+  const change = screenById(id)?.existing?.change === 'modify' ? 'modify' : 'none';
+  commit(`${id} 选择已有页面`, screenSet(store.spec, id, ['existing'], { file, class: cls, change }));
+  // 页面名还是占位名：紧接着用同一个改名流程（renameScreen）改成类名推出的名字
+  if (isPlaceholderId(id)) {
+    const next = pageIdFromClass(cls, screenIds.value.filter((x) => x !== id));
+    if (next && next !== id) void renameScreen(id, next);
+  }
+}
+export function setExistingChange(id: string, change: 'none' | 'modify') {
+  editField(id, ['existing', 'change'], change, change === 'modify' ? '要改已有页面' : '只跳转已有页面');
 }
 
 export function setKind(id: string, kind: string) {

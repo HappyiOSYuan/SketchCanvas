@@ -12,10 +12,25 @@ export function ctrl(side: Side, x: number, y: number, dist: number): Pt {
 
 export interface Curve { p0: Pt; c1: Pt; c2: Pt; p3: Pt }
 
-export function curve(s: Pt, sSide: Side, t: Pt, tSide: Side): Curve {
+/**
+ * bend：曲线中点沿两端点连线法向（朝 (dy, -dx) 方向为正）的偏移，单位画布像素；
+ * 两个控制点各平移 bend / 0.75，三次贝塞尔的中点恰好平移 bend。端点不动。
+ */
+export function curve(s: Pt, sSide: Side, t: Pt, tSide: Side, bend = 0): Curve {
   const sd = sSide === 'right' ? t.x - s.x : sSide === 'left' ? s.x - t.x : 0;
   const td = tSide === 'left' ? t.x - s.x : tSide === 'right' ? s.x - t.x : 0;
-  return { p0: s, c1: ctrl(sSide, s.x, s.y, sd), c2: ctrl(tSide, t.x, t.y, td), p3: t };
+  const c1 = ctrl(sSide, s.x, s.y, sd);
+  const c2 = ctrl(tSide, t.x, t.y, td);
+  if (bend) {
+    const dx = t.x - s.x;
+    const dy = t.y - s.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const k = bend / 0.75;
+    const ox = (dy / len) * k;
+    const oy = (-dx / len) * k;
+    return { p0: s, c1: { x: c1.x + ox, y: c1.y + oy }, c2: { x: c2.x + ox, y: c2.y + oy }, p3: t };
+  }
+  return { p0: s, c1, c2, p3: t };
 }
 
 export function pointAt(c: Curve, t: number): Pt {

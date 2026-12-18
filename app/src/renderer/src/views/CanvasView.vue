@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { growHooks } from '../lib/growFrom';
+const todoGrow = growHooks({ plain: 'slide-left', spring: true });
+const sheetGrow = growHooks({ plain: 'slide-right', spring: true });
+const bigwinGrow = growHooks({ target: '.bigwin' });
+const viewerGrow = growHooks({ target: '.viewer-img' });
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { MarkerType, VueFlow, useVueFlow } from '@vue-flow/core';
 import type { Edge, Node } from '@vue-flow/core';
@@ -19,36 +24,47 @@ import ImageViewer from '../components/ImageViewer.vue';
 import PageSheet from '../components/PageSheet.vue';
 import SplitOverlay from '../components/SplitOverlay.vue';
 import TodoPanel from '../components/TodoPanel.vue';
+import Toast from '../components/Toast.vue';
 import TopIslands from '../components/TopIslands.vue';
-import { PAGE_H, PAGE_W, buildEdges, buildGraph, flowBoxes, rectsOverlap } from '../lib/graph';
+import { GRID, alignSnap, resolveOverlaps } from '../lib/align';
+import type { Guides } from '../lib/align';
+import { draftAspectTick, probeDrafts } from '../lib/draftSize';
+import { PAGE_H, PAGE_W, buildEdges, buildGraph, flowBoxes, pageHeights, rectsOverlap } from '../lib/graph';
 import type { EdgeData } from '../lib/graph';
 import { bitmapFrom, cropPng, decodeSheet, fileToPng } from '../lib/image';
 import { inpaint, splitSheet } from '../lib/splitSheet';
 import { openPdfImport } from '../lib/pdfImport';
 import type { SheetBox } from '../lib/splitSheet';
 import { inTrunkSpecs } from '../lib/kickoff';
+import { dropTarget, entering } from '../lib/motion';
+import { useReducedMotion } from '../lib/useReducedMotion';
+import { MAX_CARDS, finishDeal, startDeal } from '../lib/dealIn';
 import {
-  canvasBus, closeOverlays, copyKickoff, createPageFromImage, createPagesFromSheet, deleteLink, deleteScreen, flash, flushChecks, focusFinding, markMoved, openPopover, openSheet, params, readiness,
-  goStart, leaveToStart, openDir, recheck, redo, renameScreen, requestReveal, save, saveBeforeLeave, saveCopyAs, screenIds, store, undo,
+  canvasBus, closeOverlays, commit, draftBust, copyKickoff, createBlankPage, createPageFromImage, createPagesFromSheet, deleteLink, deleteScreen, flash, flushChecks, focusFinding, markMoved, openPopover, openSheet, params, readiness,
+  goStart, leaveToStart, openDir, recheck, redo, renameScreen, setExistingPick, setSource, requestReveal, save, saveBeforeLeave, saveCopyAs, screenIds, store, undo,
 } from '../store';
 import type { MenuAction } from '../../../shared/api';
 
 const props = defineProps<{ pkg: PackageData }>();
 
 const {
-  zoomIn, zoomOut, zoomTo, setViewport, viewport, updateNode, getNodes, findNode, screenToFlowCoordinate,
+  updateNodeInternals, zoomIn, zoomOut, zoomTo, setViewport, viewport, updateNode, getNodes, findNode, screenToFlowCoordinate,
   onNodeDrag, onNodeDragStart, onNodeDragStop, onNodesInitialized, onMoveEnd, onNodeClick, onEdgeClick, onPaneClick, onEdgeMouseEnter, onEdgeMouseLeave,
 } = useVueFlow();
 
 const tool = ref<'select' | 'pan' | 'link'>('select');
+/** 网格：和背景点阵同间距；拖卡片吸附到网格，按住 ⌥ 拖动临时不吸附 */
+const snapOff = ref(false);
+const onAltKey = (e: KeyboardEvent) => { snapOff.value = e.altKey; };
+const onBlurSnap = () => { snapOff.value = false; };
 const winW = ref(window.innerWidth);
 const winH = ref(window.innerHeight);
 const compact = computed(() => winW.value < 1360);
-const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reduced = useReducedMotion();
 const sheetW = computed(() => (compact.value ? 448 : 520));
 const sheetShift = computed(() => (store.ui.sheetId ? sheetW.value + 14 : 0));
 
-const edgeColor = (d: EdgeData) => (d.conditional ? '#0066CC' : '#8A93A3');
+const edgeColor = (d: EdgeData) => (d.color ?? (d.conditional ? '#0066CC' : '#8A93A3'));
 const decorate = (es: ReturnType<typeof buildEdges>): Edge[] => es.map((e) => ({
   ...e,
   selectable: true,
@@ -61,15 +77,17 @@ function flowNodes(pos: Record<string, { x: number; y: number }>): Node[] {
   const flows = Array.isArray(store.spec.flows) ? store.spec.flows : [];
   return flowBoxes(store.spec, pos).map((b) => ({
     id: b.id, type: 'flow', position: { x: b.x, y: b.y },
-    data: { name: b.name, state: stateKeys(flows.find((f) => `flow:${f.id}` === b.id) ?? {}) },
+    data: { name: b.name, state: stateKeys(flows.find((f) => `flow:${f.id}` === b.id) ?? {}), variants: b.kind === 'variants' ? { count: b.count ?? 0 } : null },
     style: { width: `${b.w}px`, height: `${b.h}px` },
-    draggable: false, selectable: false, focusable: false, connectable: false, zIndex: -1,
+    draggable: false, selectable: false, focusable: false, connectable: false, zIndex: b.kind === 'variants' ? -1 : -2,
   }));
 }
 
 const nodes = ref<Node[]>([]);
 const edges = ref<Edge[]>([]);
 
+const draftRels = () => (Array.isArray(store.spec.screens) ? store.spec.screens : [])
+  .flatMap((s) => (s && typeof s.draft === 'string' && s.draft && s.draft !== 'none' ? [s.draft] : []));
 function rebuild() {
   const g = buildGraph(store.spec, { nodes: store.positions }, {
     findings: store.checks?.design ?? props.pkg.checks.design,
@@ -85,7 +103,118 @@ function rebuild() {
   edges.value = decorate(g.edges);
 }
 rebuild();
+/** 卡变高后挪开重叠的页面：一次可撤销改动；返回挪了几张 */
+function settleOverlaps(initial: boolean): number {
+  const hs = pageHeights(store.spec, new Set(store.draftMissing));
+  const cards = screenIds.value.flatMap((id) => (store.positions[id] ? [{ id, x: store.positions[id].x, y: store.positions[id].y, w: PAGE_W, h: hs.get(id) ?? PAGE_H }] : []));
+  const moved = resolveOverlaps(cards, 24, GRID);
+  const ids = Object.keys(moved);
+  if (!ids.length) return 0;
+  const positions = Object.fromEntries(ids.map((id) => [id, { x: store.positions[id].x, y: moved[id] }]));
+  if (!commit('卡片变高，挪开重叠的页面', [], { positions })) return 0;
+  rebuild();
+  flash(initial ? `卡片按原图比例变高了，已把重叠的 ${ids.length} 张页面往下挪开（⌘Z 撤销）` : `已把重叠的 ${ids.length} 张页面往下挪开（⌘Z 撤销）`);
+  return ids.length;
+}
+// 打开包：先读完所有草稿图尺寸，再重排、去重叠；发牌等它做完
+const settled = probeDrafts(draftRels(), draftBust.value).then(() => { rebuild(); settleOverlaps(true); });
 watch([() => store.rev, () => store.checks, () => store.draftMissing, () => store.kindDefault], rebuild);
+// 改名中的页面被删 / 撤销掉了：清掉改名状态，免得点卡片、点空白都被它挡住
+watch(screenIds, (ids) => { if (store.ui.renamingId && !ids.includes(store.ui.renamingId)) store.ui.renamingId = null; });
+// 图片尺寸陆续读到：合并成一次重排，卡高、连线端点、分组框一起更新
+let aspectTimer = 0;
+watch(draftAspectTick, () => { window.clearTimeout(aspectTimer); aspectTimer = window.setTimeout(() => { rebuild(); void nextTick(() => updateNodeInternals()); void settled.then(() => settleOverlaps(false)); }, 40); });
+onBeforeUnmount(() => window.clearTimeout(aspectTimer));
+
+/**
+ * 新建页面的入场动画：找出这次多出来的页面 id，登记到 entering，PageNode 给内层 .sc-node 挂 .is-entering。
+ * 改名（旧 id 消失、新 id 出现，数量相同）、打开包时的首次载入不算新建。拆图确认时浮层还没关，入场延后到浮层淡出之后。
+ */
+let knownIds = new Set(screenIds.value);
+/** 批量导入（多页 PDF / 多图拖入）期间：暂停单张入场和发牌，建完后对这批新页统一发一次牌 */
+let batchDepth = 0;
+const batchFresh: string[] = [];
+function announceFresh(fresh: string[]) {
+  if (!fresh.length || reduced.value) return;
+  if (fresh.length >= 2 && dealOk()) { void playDeal(fresh); return; }
+  const base = split.value ? 300 : 0;
+  fresh.forEach((id, i) => entering.set(id, base + Math.min(i, 5) * 28));
+  setTimeout(() => { for (const id of fresh) entering.delete(id); }, base + 140 + 300 + 80);
+}
+async function batched<T>(fn: () => Promise<T>): Promise<T> {
+  batchDepth++;
+  try { return await fn(); } finally {
+    batchDepth--;
+    if (batchDepth === 0) {
+      await nextTick();
+      const now = new Set(screenIds.value);
+      const ids = batchFresh.splice(0).filter((id) => now.has(id));
+      announceFresh(ids);
+    }
+  }
+}
+watch(screenIds, (ids) => {
+  const now = new Set(ids);
+  const fresh = ids.filter((id) => !knownIds.has(id));
+  const gone = [...knownIds].filter((id) => !now.has(id));
+  knownIds = now;
+  if (!fresh.length || fresh.length === gone.length) return;
+  if (batchDepth > 0) { batchFresh.push(...fresh); return; }
+  announceFresh(fresh);
+});
+
+/**
+ * 叠摞 → 发牌入场（lib/dealIn.ts）：打开需求包首次布局完成、或一次新增 ≥2 张页面卡时播。
+ * 只动每张卡的视觉层（内层 .sc-node 的 transform），不改节点 position、不写 store。
+ * dealHide：已知要播、但动画还没接管的卡，先用一条临时样式藏住，免得闪一帧终态。
+ */
+const rootEl = ref<HTMLElement | null>(null);
+const dealHide = ref<string[]>([]);
+const dealCss = computed(() => dealHide.value.map((id) => `.vue-flow__node[data-id="${id.replace(/"/g, '')}"] .sc-node { opacity: 0; }`).join('\n'));
+const dealHold = params.get('dealAt');
+const dealOk = () => !reduced.value && !document.documentElement.classList.contains('no-motion') && screenIds.value.length <= MAX_CARDS;
+let dealSeq = 0;
+let dealWaitOff: (() => void) | null = null;
+/** 立刻打断：等待阶段的取消掉，播放中的落到终点 */
+function abortDeal() {
+  dealSeq++;
+  dealWaitOff?.();
+  dealHide.value = [];
+  finishDeal();
+}
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+async function playDeal(ids: string[]) {
+  abortDeal();
+  const seq = dealSeq;
+  if (ids.length < 2 || !dealOk()) return;
+  dealHide.value = ids;
+  const abort = () => abortDeal();
+  const evs = ['pointerdown', 'wheel', 'keydown'] as const;
+  for (const e of evs) window.addEventListener(e, abort, { capture: true, passive: true });
+  dealWaitOff = () => { for (const e of evs) window.removeEventListener(e, abort, true); dealWaitOff = null; };
+  try {
+    // 等卡片都渲染出来、量好尺寸；拆图浮层还开着就等它关掉（再让浮层淡出一下）
+    let ready = false;
+    for (let i = 0; i < 90 && seq === dealSeq; i++) {
+      await nextFrame();
+      if (split.value) { i = Math.min(i, 30); continue; }
+      const ns = ids.map((id) => findNode(id));
+      if (ns.every((n) => n && n.dimensions.width > 0) && ids.every((id) => rootEl.value?.querySelector(`.vue-flow__node[data-id="${id}"] .sc-node`))) { ready = true; break; }
+    }
+    if (seq !== dealSeq) return;
+    if (ready && ids.some((id) => entering.has(id))) for (const id of ids) entering.delete(id);
+    const cards = ids.flatMap((id) => { const n = findNode(id); return n ? [{ id, x: n.position.x, y: n.position.y, w: n.dimensions.width || PAGE_W, h: n.dimensions.height || PAGE_H }] : []; });
+    dealWaitOff?.();
+    if (!ready || !rootEl.value) return;
+    startDeal({ cards, root: rootEl.value, holdAt: dealHold === null ? undefined : Number(dealHold) });
+  } finally {
+    dealWaitOff?.();
+    if (seq === dealSeq) dealHide.value = [];
+  }
+}
+watch(() => store.ui.sheetId, (v) => { if (v) abortDeal(); });
+// 首次打开：页面卡一开始就藏住，等布局完成后发牌
+if (dealOk() && screenIds.value.length >= 2) dealHide.value = [...screenIds.value];
 
 function currentPositions() {
   const out: Record<string, { x: number; y: number }> = {};
@@ -97,19 +226,102 @@ function refreshFlowBoxes() {
     updateNode(b.id, { position: { x: b.x, y: b.y }, style: { width: `${b.w}px`, height: `${b.h}px` } });
   }
 }
+/** 智能对齐：参与对齐的其它卡（页面、入口，不含分组底框和被拖的卡），尺寸用真实尺寸 */
+const ALIGN_PX = 6;
+const guides = ref<Guides | null>(null);
+function otherBoxes(skip: Set<string>) {
+  return getNodes.value.filter((n) => n.type !== 'flow' && !skip.has(n.id))
+    .map((n) => ({ x: n.position.x, y: n.position.y, w: n.dimensions.width || PAGE_W, h: n.dimensions.height || PAGE_H }));
+}
+/**
+ * 被拖的一组卡按整体外接框算吸附位置（对齐优先，没命中取整到网格）。
+ * 拖动中 apply=false：卡跟手不动，只显示松手后会对齐到的参考线；松手时 apply=true，同一偏移施加到每张卡。
+ */
+function snapPlan(ids: string[]) {
+  const group = ids.map((id) => findNode(id)).filter((n): n is NonNullable<typeof n> => !!n);
+  if (!group.length) return null;
+  const rects = group.map((n) => ({ x: n.position.x, y: n.position.y, w: n.dimensions.width || PAGE_W, h: n.dimensions.height || PAGE_H }));
+  const x0 = Math.min(...rects.map((r) => r.x));
+  const y0 = Math.min(...rects.map((r) => r.y));
+  const box = { x: x0, y: y0, w: Math.max(...rects.map((r) => r.x + r.w)) - x0, h: Math.max(...rects.map((r) => r.y + r.h)) - y0 };
+  const r = alignSnap(box, otherBoxes(new Set(ids)), ALIGN_PX / viewport.value.zoom, GRID);
+  guides.value = r.guides.v.length || r.guides.h.length ? r.guides : null;
+  return { items: group.map((n) => ({ id: n.id, x0: n.position.x, y0: n.position.y, dx: r.x - x0, dy: r.y - y0 })) };
+}
+type SnapItem = NonNullable<ReturnType<typeof snapPlan>>['items'][number];
+function snapDragged(ids: string[], apply = true) {
+  const plan = snapPlan(ids);
+  if (!plan || !apply) return;
+  for (const it of plan.items) updateNode(it.id, { position: { x: it.x0 + it.dx, y: it.y0 + it.dy } });
+}
+
+/**
+ * 松手吸附动画：180ms，rAF 里直接改节点 position（不用 CSS transition），
+ * 这样卡片、流程底框、连线和箭头每一帧都咬合。可被下一次拖动 / 删除 / 撤销打断（直接落到终点）；
+ * 超过 12 张、位移不足 1.5px、或系统要求减少动态效果时直接到位。
+ */
+let snapRaf = 0;
+let snapFinish: (() => void) | null = null;
+function settleSnap() {
+  if (snapRaf) { cancelAnimationFrame(snapRaf); snapRaf = 0; }
+  const f = snapFinish;
+  snapFinish = null;
+  f?.();
+}
+function animateSnap(items: SnapItem[], done: () => void) {
+  settleSnap();
+  const place = (k: number) => { for (const it of items) updateNode(it.id, { position: { x: it.x0 + it.dx * k, y: it.y0 + it.dy * k } }); };
+  const finish = () => { place(1); refreshFlowBoxes(); done(); };
+  if (!items.length || reduced.value || items.length > 12 || items.every((it) => Math.hypot(it.dx, it.dy) < 1.5)) { finish(); return; }
+  snapFinish = finish;
+  const t0 = performance.now();
+  const tick = (now: number) => {
+    const p = Math.min(1, (now - t0) / 180);
+    if (p >= 1) { snapRaf = 0; snapFinish = null; finish(); return; }
+    place(1 - (1 - p) ** 3);
+    refreshFlowBoxes();
+    snapRaf = requestAnimationFrame(tick);
+  };
+  snapRaf = requestAnimationFrame(tick);
+}
+// 撤销 / 重做 / 删除 / 任何改动 spec 的操作：先让进行中的吸附落到终点，再重建画面
+watch(() => store.rev, settleSnap, { flush: 'sync' });
+const guideLines = computed(() => {
+  const g = guides.value;
+  if (!g) return [];
+  const { x, y, zoom } = viewport.value;
+  return [
+    ...g.v.map((l) => ({ k: `v${l.x}`, x1: l.x * zoom + x, x2: l.x * zoom + x, y1: l.y0 * zoom + y, y2: l.y1 * zoom + y })),
+    ...g.h.map((l) => ({ k: `h${l.y}`, x1: l.x0 * zoom + x, x2: l.x1 * zoom + x, y1: l.y * zoom + y, y2: l.y * zoom + y })),
+  ];
+});
 let dragMoved = false;
-onNodeDragStart(() => { dragMoved = false; });
-onNodeDrag(() => { dragMoved = true; refreshFlowBoxes(); });
-onNodeDragStop(({ node }) => {
-  markMoved(node.id, Math.round(node.position.x), Math.round(node.position.y));
+onNodeDragStart(() => { dragMoved = false; abortDeal(); });
+onNodeDrag(({ node, nodes: moving }) => {
+  dragMoved = true;
+  if (snapOff.value) guides.value = null;
+  else snapDragged((moving?.length ? moving : [node]).map((n) => n.id), false);
   refreshFlowBoxes();
-  edges.value = decorate(buildEdges(store.spec, currentPositions(), { doc: store.apiDoc }));
+});
+onNodeDragStop(({ node, nodes: moved }) => {
+  // 松手才吸附：靠近参考线就对齐过去，否则取整到网格；按住 ⌥ 不吸附
+  const list = moved?.length ? moved : [node];
+  const plan = dragMoved && !snapOff.value ? snapPlan(list.map((n) => n.id)) : null;
+  guides.value = null; // 参考线淡出（<Transition name="guide">）
+  // 最终坐标立刻写进撤销栈 / 保存状态，不等动画
+  const target = (id: string, fallback: { x: number; y: number }) => {
+    const it = plan?.items.find((i) => i.id === id);
+    return it ? { x: it.x0 + it.dx, y: it.y0 + it.dy } : (findNode(id)?.position ?? fallback);
+  };
+  for (const n of list) { const p = target(n.id, n.position); markMoved(n.id, Math.round(p.x), Math.round(p.y)); }
+  animateSnap(plan?.items ?? [], () => { edges.value = decorate(buildEdges(store.spec, currentPositions(), { doc: store.apiDoc })); });
 });
 onMoveEnd(() => { store.viewport = { x: viewport.value.x, y: viewport.value.y, zoom: viewport.value.zoom }; });
 
 onNodeClick(({ node }) => {
   if (dragMoved || node.type !== 'page' || tool.value === 'link') return;
-  if (store.ui.renamingId) return;
+  // 正在改名的就是这张卡：点它是在输入框里点，不开面板；别的卡在改名时点这张，照常打开
+  if (store.ui.renamingId === node.id) return;
   openSheet(node.id);
   requestReveal([node.id]);
 });
@@ -148,16 +360,19 @@ let inited = false;
 onNodesInitialized(async () => {
   if (inited) return;
   inited = true;
+  await settled;
+  await nextTick();
   if (store.viewport) await setViewport(store.viewport, { duration: 0 });
   else await fitAll(0);
   await nextTick();
   const imgs = [...document.images];
   await Promise.all(imgs.map((i) => (i.complete ? 1 : new Promise((r) => { i.onload = i.onerror = r; setTimeout(r, 3000); }))));
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (dealHide.value.length) await playDeal([...dealHide.value]);
   window.__saReady = true;
 });
 
-const fit = () => fitAll(reduced ? 0 : 200);
+const fit = () => fitAll(reduced.value ? 0 : 200);
 
 /** 画布里不被浮层挡住的区域（屏幕坐标）。 */
 function safeRect() {
@@ -185,7 +400,7 @@ async function revealNodes(ids: string[], withPopover: boolean) {
   const tx = (sr.x0 + sr.x1) / 2 - ((x0 + x1) / 2) * z;
   // 带气泡时把这两张卡贴在上半区，气泡才有地方落在它们下面
   const ty = withPopover ? sr.y0 + 14 - y0 * z : (sr.y0 + sr.y1) / 2 - ((y0 + y1) / 2) * z;
-  await setViewport({ x: tx, y: ty, zoom: z }, { duration: reduced ? 0 : 260 });
+  await setViewport({ x: tx, y: ty, zoom: z }, { duration: reduced.value ? 0 : 420 });
   store.viewport = { x: tx, y: ty, zoom: z };
 }
 watch(() => store.ui.reveal?.tick, async () => {
@@ -199,6 +414,7 @@ watch(() => store.ui.reveal?.tick, async () => {
 
 const conn = ref<{ from: string; x0: number; y0: number; x: number; y: number } | null>(null);
 function onPointerDown(e: PointerEvent) {
+  settleSnap();
   dragMoved = false;
   const t = e.target as HTMLElement;
   const nodeEl = t.closest('.vue-flow__node-page') as HTMLElement | null;
@@ -213,9 +429,15 @@ function onPointerDown(e: PointerEvent) {
   window.addEventListener('pointermove', onConnMove);
   window.addEventListener('pointerup', onConnUp, { once: true });
 }
-function onConnMove(e: PointerEvent) { if (conn.value) { conn.value.x = e.clientX; conn.value.y = e.clientY; } }
+function onConnMove(e: PointerEvent) {
+  if (!conn.value) return;
+  conn.value.x = e.clientX; conn.value.y = e.clientY;
+  const id = (document.elementFromPoint(e.clientX, e.clientY)?.closest('.vue-flow__node-page') as HTMLElement | null)?.dataset.id;
+  dropTarget.value = id && id !== conn.value.from ? id : null;
+}
 function onConnUp(e: PointerEvent) {
   window.removeEventListener('pointermove', onConnMove);
+  dropTarget.value = null;
   const c = conn.value;
   conn.value = null;
   if (!c) return;
@@ -235,13 +457,26 @@ function freeSpot(at: { x: number; y: number }) {
   // 与同一行附近的卡水平间距至少 160px（竖向错开的卡不算）
   const tooClose = () => rects.some((r) => rectsOverlap({ x: p.x, y: p.y, w: PAGE_W, h: PAGE_H }, r, 24)
     || (p.y < r.y + r.h && r.y < p.y + PAGE_H && p.x < r.x + r.w + MIN_GAP && r.x < p.x + PAGE_W + MIN_GAP));
-  for (let i = 0; i < 40 && tooClose(); i++) p = { x: p.x + 40, y: p.y + 30 };
-  return p;
+  for (let i = 0; i < 40 && tooClose(); i++) p = { x: p.x + 48, y: p.y + 24 };
+  const r = alignSnap({ x: p.x, y: p.y, w: PAGE_W, h: PAGE_H }, rects, ALIGN_PX / viewport.value.zoom, GRID);
+  return { x: r.x, y: r.y };
 }
 function centerSpot() {
   const sr = safeRect();
   const c = screenToFlowCoordinate({ x: (sr.x0 + sr.x1) / 2, y: (sr.y0 + sr.y1) / 2 });
   return freeSpot({ x: c.x - PAGE_W / 2, y: c.y - PAGE_H / 2 });
+}
+function addBlankPage(at?: { x: number; y: number }) {
+  createBlankPage(at ?? centerSpot());
+}
+/** 双击画布空白处：在双击位置建一页（卡片、连线、浮层上的双击不算）。 */
+function onCanvasDblClick(e: MouseEvent) {
+  const t = e.target as HTMLElement | null;
+  if (!t || !t.closest('.vue-flow') || t.closest('.vue-flow__node, .vue-flow__edge, .vue-flow__edge-labels, .vue-flow__edgelabel-renderer, input, textarea, button')) return;
+  if (tool.value !== 'select' || store.ui.renamingId) return;
+  const p = screenToFlowCoordinate({ x: e.clientX, y: e.clientY });
+  const r = alignSnap({ x: p.x - PAGE_W / 2, y: p.y - PAGE_H / 2, w: PAGE_W, h: PAGE_H }, [], 0, GRID);
+  addBlankPage({ x: r.x, y: r.y });
 }
 function centerPoint() {
   const sr = safeRect();
@@ -324,7 +559,7 @@ async function importPdfPages(r: { pages: Uint8Array[]; total: number }, spot: (
   if (!res) return;
   let n = 0;
   let allMade = true;
-  for (const i of res.current) { if (!(await importImage(r.pages[i], spot(n++)))) allMade = false; }
+  await batched(async () => { for (const i of res.current) { if (!(await importImage(r.pages[i], spot(n++)))) allMade = false; } });
   if (res.action && allMade) {
     // 完成态里点了「打开第 1 个」/「回到开始页」：先存当前包再离开
     if (!(await saveBeforeLeave())) return;
@@ -343,7 +578,8 @@ async function pasteImage() {
   noteTruncated(r);
   for (const png of r.pages) await importImage(png, centerSpot);
 }
-async function onDrop(e: DragEvent) {
+const onDrop = (e: DragEvent) => batched(() => dropFiles(e));
+async function dropFiles(e: DragEvent) {
   const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/') || isPdfFile(f));
   if (!files.length) return;
   let i = 0;
@@ -377,13 +613,14 @@ const isEditing = (t: EventTarget | null) => {
 function deleteSelected() {
   const ui = store.ui;
   if (ui.popover?.kind === 'edit') { deleteLink(ui.popover.index); return; }
-  const m = /^link:(\d+)$/.exec(ui.selectedEdge ?? '');
+  const m = /^link:(\d+)(?:~\d+)?$/.exec(ui.selectedEdge ?? '');
   if (m) { deleteLink(Number(m[1])); return; }
   if (ui.selectedNode) deleteScreen(ui.selectedNode);
 }
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 /** 方向键微调选中页面：1px，⇧ 10px；同一页连续按合并成一步撤销。 */
 function nudge(dx: number, dy: number) {
+  settleSnap();
   const id = store.ui.selectedNode;
   const n = id ? findNode(id) : undefined;
   if (!id || !n) return false;
@@ -448,6 +685,9 @@ onMounted(() => {
   // 空包没有节点，onNodesInitialized 不会触发：直接算就绪
   if (!nodes.value.length) { inited = true; void nextTick(() => { window.__saReady = true; }); }
   window.addEventListener('keydown', onKey);
+  window.addEventListener('keydown', onAltKey);
+  window.addEventListener('keyup', onAltKey);
+  window.addEventListener('blur', onBlurSnap);
   window.addEventListener('resize', onResize);
   canvasBus.pasteImage = pasteImage;
   canvasBus.run = runAction;
@@ -470,7 +710,14 @@ async function takeInbox() {
   }
 }
 onBeforeUnmount(() => {
+  abortDeal();
+  settleSnap();
+  entering.clear();
+  dropTarget.value = null;
   window.removeEventListener('keydown', onKey);
+  window.removeEventListener('keydown', onAltKey);
+  window.removeEventListener('keyup', onAltKey);
+  window.removeEventListener('blur', onBlurSnap);
   window.removeEventListener('resize', onResize);
   canvasBus.pasteImage = undefined;
   canvasBus.run = undefined;
@@ -541,12 +788,24 @@ function installShotHooks() {
     text() { return store.specText; },
     async undoAll() { let n = 0; while (await undo()) n++; return n; },
     rename(a: string, b: string) { return renameScreen(a, b); },
+    pickExisting(id: string, file: string, cls: string) { setSource(id, 'existing'); setExistingPick(id, file, cls); },
     deleteScreen(id: string) { deleteScreen(id, true); },
     focusFinding(rule: string) {
       const f = (store.checks?.design ?? []).find((x) => x.level === 'error' && x.id === rule);
       if (f) focusFinding(f);
       return !!f;
     },
+    /** 截图用：把最后一张卡挪到离第一张左边 / 另一张顶边几像素的地方，走一遍真实的吸附，留着参考线 */
+    showGuides() {
+      const ps = getNodes.value.filter((n) => n.type === 'page');
+      if (ps.length < 3) return false;
+      const [a, b] = ps;
+      const m = ps[ps.length - 1];
+      updateNode(m.id, { position: { x: a.position.x + 3, y: b.position.y + 2 } });
+      snapDragged([m.id]);
+      return guides.value !== null;
+    },
+    hideGuides() { guides.value = null; },
     fit,
     flush: flushChecks,
     resetView() { return fitAll(0); },
@@ -586,11 +845,12 @@ async function doSave() { if (await save()) flash('已保存'); }
 </script>
 
 <template>
-  <div class="canvas-root" @pointerdown.capture="onPointerDown" @dragover.prevent @drop.prevent="onDrop">
+  <div ref="rootEl" class="canvas-root" @pointerdown.capture="onPointerDown" @dblclick="onCanvasDblClick" @dragover.prevent @drop.prevent="onDrop">
     <VueFlow
       v-model:nodes="nodes"
       v-model:edges="edges"
       :min-zoom="0.35"
+      :node-drag-threshold="4"
       :max-zoom="2"
       :nodes-draggable="tool === 'select'"
       :nodes-connectable="false"
@@ -604,16 +864,24 @@ async function doSave() { if (await save()) flash('已保存'); }
       :delete-key-code="null"
       :class="{ 'tool-pan': tool === 'pan', 'tool-link': tool === 'link' }"
     >
-      <Background :gap="24" :size="1" pattern-color="#D6D6CF" />
+      <Background :gap="GRID" :size="1" pattern-color="#D6D6CF" />
       <template #node-page="p"><PageNode :data="p.data" :selected="p.selected" /></template>
       <template #node-entry="p"><EntryNode :data="p.data" /></template>
       <template #node-flow="p"><FlowNode :data="p.data" /></template>
       <template #edge-link="p"><LinkEdge v-bind="p" /></template>
     </VueFlow>
 
+    <component :is="'style'" v-if="dealCss">{{ dealCss }}</component>
+
+    <Transition name="guide">
+      <svg v-if="guideLines.length" class="align-guides" aria-hidden="true">
+        <line v-for="l in guideLines" :key="l.k" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" />
+      </svg>
+    </Transition>
+
     <svg v-if="conn" class="conn-line" aria-hidden="true">
       <path :d="`M${conn.x0},${conn.y0} C${conn.x0 + 60},${conn.y0} ${conn.x - 60},${conn.y} ${conn.x},${conn.y}`" />
-      <circle :cx="conn.x" :cy="conn.y" r="4" />
+      <circle :cx="conn.x" :cy="conn.y" :r="dropTarget ? 5 : 4" />
     </svg>
 
     <TopIslands
@@ -637,11 +905,11 @@ async function doSave() { if (await save()) flash('已保存'); }
       @open-flows="store.ui.dialog = 'flows'"
       @home="leaveToStart"
     />
-    <Transition name="todo">
+    <Transition :css="false" v-bind="todoGrow">
       <TodoPanel v-if="store.ui.todoOpen" :compact="compact" @close="store.ui.todoOpen = false" />
     </Transition>
-    <Transition name="sheet">
-      <PageSheet v-if="store.ui.sheetId && !store.ui.dialog" :key="store.ui.sheetId" :class="{ compact }" />
+    <Transition :css="false" v-bind="sheetGrow">
+      <PageSheet v-if="store.ui.sheetId && !store.ui.dialog" :class="{ compact }" />
     </Transition>
     <Transition name="lp">
       <LinkPopover v-if="store.ui.popover && !store.ui.dialog" :key="store.ui.popover.kind === 'edit' ? `e${store.ui.popover.index}` : 'new'" />
@@ -655,23 +923,27 @@ async function doSave() { if (await save()) flash('已保存'); }
         <button class="btn sm" aria-label="关闭" @click="store.saveError = null"><Icon name="x" /></button>
       </div>
     </Transition>
-    <div v-if="!pageCount" class="empty-hint"><Icon name="image" /><b>⌘V 粘贴草稿图，或把图片拖进来</b><span>每张图建一个页面，之后选接口、连线</span></div>
+    <div v-if="!pageCount" class="empty-hint"><Icon name="image" /><b>⌘V 粘贴草稿图，或把图片拖进来</b><span>每张图建一个页面，之后选接口、连线</span><span>或双击空白处新建空白页面</span></div>
     <DockBar
       v-model:tool="tool" :zoom="viewport.zoom" :can-undo="store.undoN > 0" :can-redo="store.redoN > 0" :shift="sheetShift"
-      @zoom-in="zoomIn()" @zoom-out="zoomOut()" @fit="fit" @undo="undo()" @redo="redo()"
+      @add-page="addBlankPage()" @zoom-in="zoomIn()" @zoom-out="zoomOut()" @fit="fit" @undo="undo()" @redo="redo()"
       :has-overview="overviews.length > 0" @overview="overviewOpen = true"
     />
-    <Transition name="bigwin">
+    <Transition :css="false" v-bind="bigwinGrow">
       <DialogApis v-if="store.ui.dialog === 'apis'" />
       <DialogFlows v-else-if="store.ui.dialog === 'flows'" />
     </Transition>
-    <SplitOverlay
-      v-if="split" ref="splitView" :src="split.url" :width="split.w" :height="split.h" :boxes="split.boxes" :recognize="recognizeBox" :cancel-label="split.later ? '稍后再拆' : undefined"
-      @confirm="onSplitConfirm" @whole="onSplitWhole" @cancel="onSplitCancel"
-    />
-    <ImageViewer v-if="overviewOpen && overviewSrcs.length" :srcs="overviewSrcs" title="总览图" @close="overviewOpen = false" />
+    <Transition name="split">
+      <SplitOverlay
+        v-if="split" ref="splitView" :src="split.url" :width="split.w" :height="split.h" :boxes="split.boxes" :recognize="recognizeBox" :cancel-label="split.later ? '稍后再拆' : undefined"
+        @confirm="onSplitConfirm" @whole="onSplitWhole" @cancel="onSplitCancel"
+      />
+    </Transition>
+    <Transition :css="false" v-bind="viewerGrow">
+      <ImageViewer v-if="overviewOpen && overviewSrcs.length" :srcs="overviewSrcs" title="总览图" @close="overviewOpen = false" />
+    </Transition>
     <ConfirmModal />
     <ConflictModal />
-    <div v-if="store.toast" class="toast">{{ store.toast }}</div>
+    <Toast />
   </div>
 </template>

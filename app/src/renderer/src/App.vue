@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { growHooks } from './lib/growFrom';
+const modalGrow = growHooks({ target: '.pi-modal' });
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { MenuAction } from '../../shared/api';
 import CanvasView from './views/CanvasView.vue';
@@ -45,6 +47,7 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => { off?.(); offSpec?.(); });
 watch([() => store.dirty, windowTitle], ([d, t]) => { void window.sa.setDirty(d, t); }, { immediate: true });
+watch(() => store.view, (v) => { void window.sa.setTrafficLights(v === 'canvas' ? 'canvas' : 'default'); }, { immediate: true });
 </script>
 
 <template>
@@ -52,5 +55,7 @@ watch([() => store.dirty, windowTitle], ([d, t]) => { void window.sa.setDirty(d,
   <CanvasView v-if="store.view === 'canvas' && store.pkg" :key="store.seq" :pkg="store.pkg" />
   <ErrorView v-else-if="store.view === 'error' && store.error" :error="store.error" />
   <StartView v-else ref="start" />
-  <PdfImportDialog v-if="pdfImport.state" :key="pdfImport.state.pages.length + ':' + pdfImport.state.total" />
+  <Transition :css="false" v-bind="modalGrow">
+    <PdfImportDialog v-if="pdfImport.state" :key="pdfImport.state.pages.length + ':' + pdfImport.state.total" />
+  </Transition>
 </template>

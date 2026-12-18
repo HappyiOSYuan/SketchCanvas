@@ -30,6 +30,7 @@ function rewrite(id: string, m: string): string | null {
     case 'S01':
       if (/^(module\.)?dir 必填$/.test(m) || /^dir 必须是非空的相对路径/.test(m) || /^dir「.*」必须是相对 repo/.test(m)) return DIR_HINT;
       if ((r = /^module\.(\w+) 必填$/.exec(m))) return `模块信息里还没填「${MODULE_FIELD[r[1]] ?? r[1]}」`;
+      if (m === 'draft 必填') return '这页还没有草稿图：选一张图、粘贴一张，或标记「本页无草稿图」并写原因';
       if ((r = /^(id|kind|draft|design|title) 必填$/.exec(m))) return `「${SCREEN_FIELD[r[1]]}」还没填`;
       if (/^页面还没起名（会成为类名/.test(m)) return '这页还叫 PageN，给它起个名字（会成为类名）';
       if (/^module\.dir .* 已有代码/.test(m)) return '代码目录里已经有这个模块的代码，新页面会建进去；要做新模块就换个目录';
@@ -125,6 +126,14 @@ function rewrite(id: string, m: string): string | null {
       return null;
     case 'S16':
       if ((r = /^(.+?) 缺少必填入参 (.+?)，请在 params/.exec(m))) return `${r[1]} 的必填入参 ${r[2]} 还没写值从哪来`;
+      return null;
+    case 'S18':
+      if (m === 'variant_of 必须是主页面的 id') return '这是某页的另一种展示，还没选主页面';
+      if (m === '不能是自己的另一种展示') return '不能设成自己的另一种展示，换一个主页面';
+      if ((r = /^variant_of 指向的页面「(.*)」不存在$/.exec(m))) return `主页面「${r[1]}」不存在，重新选一个`;
+      if ((r = /^「(.*)」本身也是展示页/.exec(m))) return `「${r[1]}」本身也是另一页的展示，不能再套一层：主页面选它的主页面`;
+      if (m.startsWith('展示页必须写 when')) return '要写清什么情况下显示成这样（例：接口返回 code=notAvailable）';
+      if ((r = /^展示页的 (\S+) 以主页面为准/.exec(m))) return `展示页的「${r[1]}」以主页面为准，这里写了不生效`;
       return null;
     default:
       return null;
