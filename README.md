@@ -1,6 +1,6 @@
 # Sketch Canvas
 
-![开场动画：从线稿到页面](docs/images/splash.gif)
+![Sketch Canvas 图标动画](docs/images/splash.gif)
 
 给 iOS（Swift VIPER）工程**新建模块**用的「需求包」画布 + 执行流程。
 
