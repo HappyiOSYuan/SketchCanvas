@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+html,body{margin:0;width:960px;height:360px;overflow:hidden}
+body{background:linear-gradient(120deg,#F4F8FF 0%,#EAF2FF 55%,#FFF6E3 100%);
+ font-family:-apple-system,"PingFang SC","Helvetica Neue",sans-serif;}
+#stage{position:absolute;inset:0}
+#icon{position:absolute;left:96px;top:40px;width:280px;height:280px}
+#icon svg{width:100%;height:100%;overflow:visible}
+#text{position:absolute;left:424px;top:0;height:360px;display:flex;flex-direction:column;justify-content:center}
+#title{font-size:60px;font-weight:700;letter-spacing:-0.5px;color:#0B2A5B;margin:0}
+#tag{font-size:22px;color:#4A5B78;margin:16px 0 0;line-height:1.5;max-width:470px}
+#tag b{color:#0A5FD0;font-weight:600}
+</style></head><body>
+<div id="stage">
+ <div id="icon">__SVG__</div>
+ <div id="text"><h1 id="title">Sketch Canvas</h1>
+ <p id="tag">给 iOS（Swift VIPER）工程<b>新建模块</b>用的<br>「需求包」画布 + 执行流程</p></div>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+const svg=$('#icon svg');
+// 底板与点阵以图标中心为原点缩放
+svg.querySelectorAll('#body,#grid,#cardDone,#cardDraft,#link circle').forEach(e=>{e.style.transformBox='fill-box';e.style.transformOrigin='center'});
+const body=$('#body'),grid=$('#grid'),done=$('#cardDone'),draft=$('#cardDraft');
+const draftOuter=draft.firstElementChild;
+const draftStrokes=[...draft.children];
+draftStrokes.forEach(e=>{e.setAttribute('pathLength','1');e.style.strokeDasharray='1 1'});
+const linkPath=$('#link path');linkPath.setAttribute('pathLength','1');linkPath.style.strokeDasharray='1 1';
+const dots=[...document.querySelectorAll('#link circle')];
+const title=$('#title'),tag=$('#tag'),stage=$('#stage');
+const clamp=x=>Math.max(0,Math.min(1,x));
+const ease=x=>1-Math.pow(1-x,3);            // ease-out cubic
+const seg=(t,a,b)=>ease(clamp((t-a)/(b-a))); // t 在 [a,b] 内的进度
+const lerp=(a,b,p)=>a+(b-a)*p;
+window.DURATION=4.8;
+window.render=function(t){
+  t=((t%DURATION)+DURATION)%DURATION;
+  // 1 底板浮现
+  const pb=seg(t,0,0.6);
+  body.style.opacity=pb; body.style.transform=`scale(${lerp(0.92,1,pb)})`;
+  const pg=seg(t,0.3,0.9);
+  grid.style.opacity=pg; grid.style.transform=`scale(${lerp(0.92,1,pb)})`;
+  // 2 成品卡片上移入场
+  const pd=seg(t,0.6,1.2);
+  done.style.opacity=pd; done.style.transform=`translateY(${lerp(28,0,pd)}px) scale(${lerp(0.94,1,pd)})`;
+  // 3 线稿卡片逐笔画出
+  draftStrokes.forEach((e,i)=>{const p=seg(t,0.9+i*0.08,1.5+i*0.08);e.style.strokeDashoffset=1-p;});
+  draftOuter.style.fillOpacity=0.08*seg(t,1.4,1.8);
+  // 4 黄色连线画出，两端圆点出现
+  const pl=seg(t,1.5,2.2);
+  linkPath.style.strokeDashoffset=1-pl;
+  dots.forEach((c,i)=>{const p=seg(t,i?2.05:1.45,i?2.4:1.8);c.style.opacity=p;c.style.transform=`scale(${lerp(0.7,1,p)})`;});
+  // 5 标题与简介
+  const pt=seg(t,2.0,2.6), pt2=seg(t,2.25,2.85);
+  title.style.opacity=pt; title.style.transform=`translateX(${lerp(24,0,pt)}px)`;
+  tag.style.opacity=pt2; tag.style.transform=`translateX(${lerp(24,0,pt2)}px)`;
+  // 6 停留后淡出
+  stage.style.opacity=1-seg(t,4.25,4.8);
+};
+render(0);
+</script></body></html>
