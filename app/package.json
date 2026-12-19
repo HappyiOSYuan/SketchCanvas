@@ -1,6 +1,6 @@
 {
   "name": "sketch-canvas-app",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "description": "Sketch Canvas 需求包画布",
   "main": "./out/main/index.js",
