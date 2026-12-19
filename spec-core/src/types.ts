@@ -11,6 +11,54 @@ export interface Reasoned { id?: string; value?: string; field?: string; reason?
 
 export interface Message { component: string; text: string; }
 
+/** 「落到」标记：写在被落到的条目上，指向 module.notes 里的说明条目 id */
+export type NoteMark = string | string[];
+
+export interface DisplayExample { given: Record<string, unknown>; expect: Record<string, unknown> }
+/** 展示规则：排序 / 默认文案 / 颜色格式 */
+export interface DisplayRule {
+  kind: 'sort' | 'default' | 'format';
+  target: string;
+  /** kind: default 必填：默认显示的文案 */
+  value?: string;
+  rule?: string;
+  examples?: DisplayExample[];
+  note?: NoteMark;
+}
+/** 计算规则：写清输入、输出和至少 2 个「给定 → 期望」的例子 */
+export interface CalcRule {
+  name: string;
+  inputs: Record<string, string>;
+  output: string;
+  rule?: string;
+  examples: DisplayExample[];
+  note?: NoteMark;
+}
+
+export interface Note {
+  /** 条目编号（文档里的；没有时画布给 N1、N2…）；模块内唯一 */
+  id: string;
+  /** 原文（画布文字识别得来，可改） */
+  text: string;
+  /** 出自哪张图（drafts/ 下） */
+  image?: string;
+  /** true = 识别文字还没人改过 / 确认过 */
+  ocr?: boolean;
+  /** 归属页面 */
+  screens?: string[];
+  /** module = 整个模块都适用 */
+  scope?: 'module';
+  /** 本期不做 / 只是背景（要写原因） */
+  skip?: { kind: 'out_of_scope' | 'background'; reason?: string };
+  /** 落到 states / on 这类映射字段（它们没法打标记） */
+  lands?: { screen: string; field: 'states' | 'on' }[];
+  /** 没法结构化：进人工检查 */
+  manual?: string;
+}
+export const NOTE_SKIP_KINDS = ['out_of_scope', 'background'];
+export const NOTE_LAND_FIELDS = ['states', 'on'];
+export const DISPLAY_KINDS = ['sort', 'default', 'format'];
+
 export interface BranchDecl { field: string; values?: (string | number | boolean | null)[] }
 
 export interface ApiRef {
@@ -56,8 +104,12 @@ export interface Screen {
   design: string;
   prompts?: { do?: string[]; dont?: string[] };
   apis?: ApiRef[] | 'none';
-  inputs?: { field: string; rules?: string[] }[];
-  messages?: { when?: string; component: string; text: string }[];
+  /** 文档里的页面编号（如 G7、B12）；说明条目里出现同样的编号就自动关联到本页 */
+  code?: string;
+  display?: DisplayRule[];
+  calc?: CalcRule[];
+  inputs?: { field: string; rules?: string[]; note?: NoteMark }[];
+  messages?: { when?: string; component: string; text: string; note?: NoteMark }[];
   states?: { loading?: string; empty?: string; error?: string };
   tests?: string[];
   tests_skip?: { id: string; reason?: string }[];
@@ -76,6 +128,7 @@ export interface Link {
   pass?: Record<string, unknown>;
   returns?: { via?: string; data?: string };
   message?: Message;
+  note?: NoteMark;
   deviation?: string | { text?: string; reason?: string; source?: string };
 }
 
@@ -83,8 +136,8 @@ export interface Flow {
   id: string;
   name?: string;
   screens: string[];
-  state?: { key: string; start?: string; show_on?: string; rule?: string }[];
-  interrupts?: { id: string; when?: string; message?: Message; then?: { action?: string; to?: string; [k: string]: unknown } }[];
+  state?: { key: string; start?: string; show_on?: string; rule?: string; note?: NoteMark }[];
+  interrupts?: { id: string; when?: string; message?: Message; then?: { action?: string; to?: string; [k: string]: unknown }; note?: NoteMark }[];
   exit?: { trigger?: string; api?: string }[];
 }
 
@@ -102,6 +155,8 @@ export interface Spec {
     sources?: { api_doc?: string; tests?: string; tests_sections?: string[] };
     entries?: { from: string; trigger?: string; to: string; action?: string }[];
     tests_skip?: { id: string; reason?: string }[];
+    /** 说明条目：需求文档里的说明（多为截图）转成的文字，每条要有归属、要落到字段 */
+    notes?: Note[];
   };
   run?: { stop_at?: string[] };
   screens: Screen[];
@@ -118,6 +173,7 @@ export const RULE_GATE: Record<string, Gate> = {
   S05: 'code', S06: 'code', S07: 'code', S09: 'code', S14: 'code', S16: 'code',
   S19: 'code',
   S08: 'accept',
+  S21: 'design', S22: 'code',
 };
 /** 这些规则在所属门之前降为 warn（而不是 info） */
 export const WARN_BEFORE_GATE = new Set(['S19']);

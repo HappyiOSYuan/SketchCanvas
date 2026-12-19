@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkSpec } from '../../spec-core/src/index';
 import { parse } from 'yaml';
-import { bareMessage, findingTitle, plainMessage } from '../src/renderer/src/lib/findings';
+import { bareMessage, findingTitle, noteIdOfFinding, plainMessage } from '../src/renderer/src/lib/findings';
 
 const f2 = (id: string, message: string, screen?: string) => ({ id, level: 'error' as const, message, ...(screen ? { screen } : {}) });
 const f = (id: string, message: string, screen?: string) => ({ id, level: 'error' as const, message, ...(screen ? { screen } : {}) });
@@ -27,6 +27,9 @@ describe('检查消息改写成大白话', () => {
   });
 
   it('S13：连线 / 忽略 / 跳过测试', () => {
+    expect(plainMessage(f('S07', 'MainInput：message 的 text 是转述（「同 MainInput」）：写原文，或写「按清单 Txx 原文」/「接口返回的 <字段> 原文」', 'MainInput'))).toBe('提示文字「同 MainInput」是转述，要写实际显示的原文（或「按清单 Txx 原文」「接口返回的 <字段> 原文」）');
+    expect(plainMessage(f('S07', 'links[1]（A）的 text 是转述（「见上」）：写原文，或写「按清单 Txx 原文」/「接口返回的 <字段> 原文」', 'A'))).toBe('第 2 条连线的提示文字「见上」是转述，要写实际显示的原文');
+    expect(plainMessage(f('S07', 'flow F interrupt I 的 text 是转述（「同上」）：写原文，或写「按清单 Txx 原文」/「接口返回的 <字段> 原文」'))).toBe('流程 F 的中断 I 的提示文字「同上」是转述，要写实际显示的原文');
     expect(plainMessage(f('S13', 'links[2]（MainInput）：deviation 没写原因', 'MainInput'))).toBe('这条连线要写原因（第 3 条的「偏离」说明）');
     expect(plainMessage(f('S13', 'A：judge.do 的 ignore BF39 没写原因（要带原因和出处）', 'A'))).toBe('这条忽略要写原因（judge.do 的 BF39）');
     expect(plainMessage(f('S13', 'module：tests_skip T08 没写原因'))).toBe('跳过测试 T08 要写原因');
@@ -117,5 +120,36 @@ describe('接口待文档（S19）/ 换版（S20）/ S04 手填核对', () => {
     expect(plainMessage(f2('S04', 'A：ref 3 的 page 手填的 Z9 文档里没有', 'A'))).toBe('ref 3 的「page」你手填的 Z9 文档里没有：核对一下是不是写错了');
     expect(plainMessage(f2('S03', 'A：judge.do 已有 ref / endpoint，pending 可以删掉', 'A'))).toBe('judge.do 已经选了文档里的接口，「接口待文档」那行可以删掉');
     expect(plainMessage(f2('S03', 'A：apis 里有条目既没写 ref 也没写 endpoint（或写 pending: 用途）', 'A'))).toBe('有一个接口没选清楚，删掉后重新选');
+  });
+});
+
+describe('说明条目的待办文案', () => {
+  it('S21：没挂 / 编号对不上 / 自动关联 / 识别未确认', () => {
+    expect(plainMessage(f('S21', '说明 29.6 没挂到任何页面：挂到页面 / 模块，或标「本期不做」「只是背景」并写原因（29.6 在B12点击过"归档"的数据）')))
+      .toBe('说明 29.6 还没挂到页面：在「说明条目」里指定，或标本期不做');
+    expect(plainMessage(f('S21', '说明 29.6 提到 B12，需求包里没有 code=B12 的页面：多半是包外的已有页面，加一页 existing（change: modify），或把这条标「本期不做」')))
+      .toBe('说明 29.6 提到 B12，包里没有这个编号的页面');
+    expect(plainMessage(f('S21', '说明 29.6 提到 A12，自动关联到 Detail', 'Detail'))).toBe('说明 29.6 自动关联到 Detail');
+    expect(plainMessage(f('S21', '说明 29.6 的文字是识别出来的，还没确认（在画布里核对后改一下即可）'))).toBe('说明 29.6 的文字是识别的，核对一下');
+    expect(plainMessage(f('S21', '说明 30.1：screens 里的「Foo」不是已有页面'))).toBe('说明 30.1 挂的页面「Foo」不存在，重新选');
+  });
+  it('S22：没落字段 / calc / display 不完整', () => {
+    expect(plainMessage(f('S22', '说明 30.1 还没落到需求包字段（连线 / 提示 / 输入 / 状态 / 流程 / 展示 display / 计算 calc），没法结构化就写 manual（本次归档范围）')))
+      .toBe('说明 30.1 还没落到具体字段（AI 会在写代码前问你）');
+    expect(plainMessage(f('S22', 'Detail：calc[0]（本次归档范围） 的 examples 至少 2 个「给定 → 期望」（现在 1 个）', 'Detail'))).toContain('第 1 条计算规则');
+    expect(plainMessage(f('S22', 'Detail：display[1] 是 default，必须写 value（默认文案）', 'Detail'))).toContain('第 2 条展示规则');
+    expect(plainMessage(f('S22', 'links[3]：note「9.9」不是 module.notes 里的条目'))).toBe('links[3] 标记的说明「9.9」不存在');
+  });
+  it('noteIdOfFinding：说明消息取条目 id，别的消息 null', () => {
+    expect(noteIdOfFinding(f('S21', '说明 29.6 没挂到任何页面：x'))).toBe('29.6');
+    expect(noteIdOfFinding(f('S13', '说明 N1：skip 没写原因'))).toBe('N1');
+    expect(noteIdOfFinding(f('S21', '说明 30.1：screens 里的「Foo」不是已有页面'))).toBe('30.1');
+    expect(noteIdOfFinding(f('S01', '说明条目 id 重复：29.6'))).toBeNull();
+    expect(noteIdOfFinding(f('S02', 'MainInput：必须写 apis'))).toBeNull();
+  });
+  it('S01 / S13：说明编号重复、skip 没写原因、页面编号重复', () => {
+    expect(plainMessage(f('S01', '说明条目 id 重复：29.6'))).toBe('说明编号 29.6 重复了，改一个');
+    expect(plainMessage(f('S13', '说明 29.6：skip 没写原因'))).toBe('说明 29.6 标了「本期不做 / 只是背景」，要写原因');
+    expect(plainMessage(f('S01', '页面 code 重复：A12（A、B）'))).toBe('文档编号 A12 重复了（A、B）');
   });
 });

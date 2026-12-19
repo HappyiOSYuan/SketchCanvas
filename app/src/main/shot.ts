@@ -86,6 +86,7 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
   const w21 = build21(bundles, example);
   const w22 = build22(bundles, example);
   const w24 = build24(bundles, example);
+  const w25 = build25(bundles, example);
   const openSplit = `return await window.__sa.openSplit('${sheetBase64(example)}')`;
 
   const shots: Shot[] = [
@@ -169,6 +170,8 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
       file: 'app-shot-24-pending-api.png', w: 1440, h: 900, open: w24,
       steps: [`window.__sa.openSheet('NoteList', 'api'); await new Promise((r) => setTimeout(r, 700)); const c = document.querySelector('[data-pending="1"]'); c?.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); return (document.querySelector('[data-test="pending-badge"]')?.textContent ?? 'no badge') + ' / ' + (c ? 'card' : 'no card')`],
     },
+    { file: 'app-shot-25-notes.png', w: 1440, h: 900, open: w25, steps: [`window.__sa.openDialog('notes')`] },
+    { file: 'app-shot-25b-page-notes.png', w: 1440, h: 900, open: w25, steps: [`window.__sa.openSheet('NoteDetail', 'basic')`] },
     { file: 'app-shot-13c-attachments.png', w: 1440, h: 900, open: w13c, steps: [openSplit, 'await window.__sa.confirmSplit()', 'return `浮卡：${window.__sa.openFirstAttached()}`'] },
   ];
 
@@ -367,6 +370,24 @@ function build24(bundles: string, example: string): string {
   cpSync(example, dst, { recursive: true });
   const doc = parseDocument(readFileSync(join(dst, 'spec.yaml'), 'utf8'));
   doc.addIn(['screens', 0, 'apis'], doc.createNode({ pending: '提交便签（文档还没给）', when: '点确定', branches: [{ field: 'status', values: ['ok', 'full'] }] }));
+  writeFileSync(join(dst, 'spec.yaml'), String(doc));
+  return dst;
+}
+
+/** 25：说明条目：识别未确认、编号自动关联、编号对不上、没挂页面、落字段状态。 */
+function build25(bundles: string, example: string): string {
+  const dst = join(bundles, 'demo-25');
+  cpSync(example, dst, { recursive: true });
+  const doc = parseDocument(readFileSync(join(dst, 'spec.yaml'), 'utf8'));
+  doc.setIn(['screens', 1, 'code'], 'A12');
+  doc.setIn(['screens', 1, 'display'], doc.createNode([{ kind: 'default', target: '字数提示', value: '尚未输入', rule: '正文为空时显示', note: '29.6' }]));
+  doc.setIn(['module', 'notes'], doc.createNode([
+    { id: '29.6', text: '29.6 在 B12 点击过「归档」的数据\n1） 字数需纳入\n——A12 的「字数」需以红色字展示\n2） 字数与条数需在 A12 相应位置以括号内红色字展示', image: 'drafts/notes/n1.png', ocr: true, screens: ['NoteList'] },
+    { id: '30.1', text: '30.1 列表按更新时间倒序，近的在上', image: 'drafts/notes/n2.png', ocr: true },
+    { id: '30.2', text: '30.2 标题为空时显示「无标题」', manual: '字体按设计稿', screens: ['NoteEdit'] },
+  ]));
+  mkdirSync(join(dst, 'drafts', 'notes'), { recursive: true });
+  for (const n of ['n1', 'n2']) cpSync(join(example, 'drafts', 'NoteList.png'), join(dst, 'drafts', 'notes', `${n}.png`));
   writeFileSync(join(dst, 'spec.yaml'), String(doc));
   return dst;
 }

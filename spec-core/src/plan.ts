@@ -3,6 +3,8 @@ import { findEntry, valuesOf } from './apidoc.js';
 import type { ApiDoc } from './apidoc.js';
 import { parseWhen } from './check.js';
 import { expandHome } from './load.js';
+import { analyzeNotes } from './notes.js';
+import type { NoteInfo } from './notes.js';
 import { expandIds } from './tests.js';
 import type { TestItem } from './tests.js';
 import type { TestSuggestion } from './suggest.js';
@@ -24,6 +26,8 @@ export interface PlanContext {
   /** accept 门里 S08 的 error 条数 */
   acceptS08?: number;
   suggestions?: TestSuggestion[];
+  /** 测试用例条数（plan-cli 生成 tests.json 后传入） */
+  testCount?: { cases: number; manual: number };
 }
 
 export interface Plan { planMd: string; screens: Record<string, string> }
@@ -71,6 +75,99 @@ function msgLines(m: Message | undefined, indent = ''): string[] {
   const text = String(m.text ?? '');
   if (text.includes('\n')) return [`${indent}- 提示组件：${m.component}，原文：`, ...fenced(text, indent + '  ')];
   return [`${indent}- 提示组件：${m.component}，原文：${text}`];
+}
+
+
+const oneLine = (t: unknown, n = 30) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n)}…` : x; };
+
+/** 条目落到了哪里（标记它的字段 / lands / manual） */
+function landText(n: NoteInfo): string {
+  const parts: string[] = [];
+  if (n.marks.length) parts.push(n.marks.map((m) => m.where).join('、'));
+  for (const l of n.lands) parts.push(`${l.screen}.${l.field}（lands）`);
+  if (n.manual) parts.push(`人工检查：${n.note.manual}`);
+  return parts.length ? parts.join('；') : '未落字段（停点 1 问）';
+}
+
+/** 挂到本页（含自动关联、含 scope: module）的说明条目；展示页的归属算主页面 */
+function notesFor(spec: Spec, id: string): NoteInfo[] {
+  return analyzeNotes(spec).notes.filter((n) => {
+    if (n.skipped) return false;
+    if (n.moduleScope) return true;
+    return [...n.explicit, ...n.auto.map((a) => a.screen)].some((sid) => mainIdOf(spec, sid) === id);
+  });
+}
+
+function notesSection(spec: Spec, id: string, ctx: PlanContext): string[] {
+  const ns = notesFor(spec, id);
+  if (!ns.length) return [];
+  const out: string[] = ['## 需求说明（来自说明图）', '', '下面是需求文档里的说明原文（文字来自说明图），按原文实现，不要转述：', ''];
+  for (const n of ns) {
+    out.push(`### ${n.note.id}`, '');
+    const meta: string[] = [];
+    if (n.note.image) meta.push(`图片：${resolve(ctx.specDir ?? '.', n.note.image)}`);
+    if (n.moduleScope) meta.push('范围：整个模块');
+    if (meta.length) out.push(meta.join('｜'), '');
+    if (n.note.ocr === true) out.push('识别未确认：这段文字是识别出来的，和图对不上时以图为准并告诉用户', '');
+    out.push(...fenced(String(n.note.text ?? '')), '');
+    out.push(`落到：${landText(n)}`, '');
+  }
+  return out;
+}
+
+function exampleText(e: { given?: unknown; expect?: unknown }): string {
+  return `${fmt(e?.given)} → ${fmt(e?.expect)}`;
+}
+
+function displayCalcSections(spec: Spec, s: Screen): string[] {
+  const out: string[] = [];
+  const mine = [s, ...variantsOf(spec, s.id)];
+  const disp = mine.flatMap((x) => arr<NonNullable<Screen['display']>[number]>(x.display).map((d) => ({ d, v: x.id !== s.id ? x.id : undefined })));
+  if (disp.length) {
+    out.push('## 展示规则 display', '');
+    for (const { d, v } of disp) {
+      out.push(`- ${d.kind}：${d.target}${v ? `（展示 ${v}）` : ''}${d.value !== undefined ? `｜默认文案：${d.value}` : ''}${d.rule ? `｜规则：${d.rule}` : ''}${d.note ? `｜说明：${fmt(d.note)}` : ''}`);
+      for (const e of arr<{ given?: unknown; expect?: unknown }>(d.examples)) out.push(`  - 例：${exampleText(e)}`);
+    }
+    out.push('');
+  }
+  const calc = arr<NonNullable<Screen['calc']>[number]>(s.calc);
+  if (calc.length) {
+    out.push('## 计算 calc（实现成 Logic 里的纯函数）', '');
+    for (const c of calc) {
+      out.push(`### ${c.name}${c.note ? `（说明 ${fmt(c.note)}）` : ''}`, '');
+      out.push(`- inputs：${Object.entries(c.inputs ?? {}).map(([k, v]) => `${k}（${fmt(v)}）`).join('；')}`);
+      out.push(`- output：${c.output}`);
+      if (c.rule) out.push(`- rule：${c.rule}`);
+      out.push('- examples：');
+      for (const e of arr<{ given?: unknown; expect?: unknown }>(c.examples)) out.push(`  - ${exampleText(e)}`);
+      out.push('');
+    }
+  }
+  return out;
+}
+
+function notesOverview(spec: Spec): string[] {
+  const a = analyzeNotes(spec);
+  if (!a.notes.length) return [];
+  const out: string[] = ['## 说明条目', ''];
+  const live = a.notes.filter((n) => !n.skipped);
+  const idOf = (n: NoteInfo) => String(n.note.id ?? `#${n.index}`);
+  out.push(`- 总数：${a.notes.length}（要落字段 ${live.length}，跳过 ${a.notes.length - live.length}）`);
+  const unattached = live.filter((n) => !n.attached);
+  out.push(`- 未挂（S21）：${unattached.length ? unattached.map((n) => `${idOf(n)}（${oneLine(n.note.text)}）`).join('；') : '无'}`);
+  const unlanded = live.filter((n) => !n.landed);
+  out.push(`- 未落字段（S22，停点 1 起草落法问用户）：${unlanded.length ? unlanded.map((n) => `${idOf(n)}（${oneLine(n.note.text)}）`).join('；') : '无'}`);
+  const skipped = a.notes.filter((n) => n.skipped);
+  out.push(`- 跳过（skip）：${skipped.length ? skipped.map((n) => `${idOf(n)}：${n.note.skip?.kind === 'background' ? '只是背景' : '本期不做'}，${n.note.skip?.reason ?? '（未写原因）'}`).join('；') : '无'}`);
+  const um = live.filter((n) => n.unmatched.length);
+  out.push(`- 编号对不上页面：${um.length ? um.map((n) => `${idOf(n)} 提到 ${n.unmatched.join('、')}`).join('；') : '无'}`);
+  const ocr = live.filter((n) => n.note.ocr === true);
+  if (ocr.length) out.push(`- 识别未确认：${ocr.map(idOf).join('、')}`);
+  const man = live.filter((n) => n.manual);
+  if (man.length) out.push(`- 人工检查（进停点 2 验收清单）：${man.map((n) => `${idOf(n)}：${n.note.manual}`).join('；')}`);
+  out.push('');
+  return out;
 }
 
 function arr<T>(v: unknown): T[] { return Array.isArray(v) ? (v as T[]) : []; }
@@ -198,6 +295,7 @@ function existingMd(spec: Spec, s: Screen & { existing: NonNullable<Screen['exis
   for (const l of ins) out.push(`- 来自 ${l.from}｜触发：${l.trigger}｜条件：${dash(l.when)}｜动作：${l.action}${inVariantTag(spec, l, s.id)}`);
   out.push('');
   out.push(...variantLines(spec, s.id, ctx));
+  out.push(...notesSection(spec, s.id, ctx));
   return out.join('\n');
 }
 
@@ -279,6 +377,8 @@ function screenMd(spec: Spec, s: Screen, ctx: PlanContext): string {
   const inputs = arr<{ field: string; rules?: string[] }>(s.inputs);
   out.push(...(inputs.length ? inputs.map((i) => `- ${i.field}：${arr<string>(i.rules).join('、') || '无'}`) : ['- 无']), '');
 
+  out.push(...displayCalcSections(spec, s));
+
   out.push('## 提示', '');
   const msgs = arr<{ when?: string; component: string; text: string }>(s.messages);
   if (!msgs.length) out.push('- 无');
@@ -333,6 +433,8 @@ function screenMd(spec: Spec, s: Screen, ctx: PlanContext): string {
     }
   }
   out.push('');
+
+  out.push(...notesSection(spec, s.id, ctx));
 
   out.push('## 测试条目', '');
   const ids = expandIds(arr<string>(s.tests));
@@ -470,6 +572,8 @@ export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
   for (const s of spec.screens) for (const o of arr<{ q: string; blocks?: string[] | string }>(s.open)) opens.push(`- ${s.id}：${o.q}${o.blocks ? `（卡住：${fmt(o.blocks)}）` : ''}`);
   p.push(...(opens.length ? opens : ['无']), '');
 
+  p.push(...notesOverview(spec));
+
   p.push('## 9. 写代码前要问的问题（code 门）', '');
   const qs = ctx.codeQuestions ?? [];
   if (!qs.length) p.push('无', '');
@@ -486,6 +590,7 @@ export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
   }
 
   p.push('## 10. 验收前要确认（accept 门）', '');
+  if (ctx.testCount) p.push(`- 测试用例：plan/tests.md（${ctx.testCount.cases} 条，人工检查 ${ctx.testCount.manual} 条）`);
   p.push(`- S08：${ctx.acceptS08 ?? 0} 条测试条目未挂到页面`, '');
   const sg = ctx.suggestions ?? [];
   if (sg.length) {

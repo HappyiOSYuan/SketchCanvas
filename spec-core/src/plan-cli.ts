@@ -5,6 +5,8 @@ import { parseApiDoc } from './apidoc.js';
 import { checkSpecFile } from './check.js';
 import { expandHome, findClasses, loadSpecFile, resolveSource } from './load.js';
 import { buildPlan, className } from './plan.js';
+import { buildTestCases, diffCases, renderTestsMd } from './testcases.js';
+import type { TestCaseSet } from './testcases.js';
 import type { PlanContext } from './plan.js';
 import { filterSections, parseTests } from './tests.js';
 import { summarize } from './report.js';
@@ -57,10 +59,19 @@ for (const [dirAbs, ids] of byDir) {
 }
 ctx.existing = existingNames;
 
-const { planMd, screens } = buildPlan(spec, ctx);
 const outDir = resolve(outArg ?? `${specDir}/plan`);
+let prevCases: TestCaseSet | undefined;
+try { prevCases = JSON.parse(readFileSync(`${outDir}/tests.json`, 'utf8')) as TestCaseSet; } catch { prevCases = undefined; }
+if (prevCases && !Array.isArray(prevCases.cases)) prevCases = undefined;
+const caseSet = buildTestCases(spec, ctx.apiDoc);
+const caseDiff = diffCases(prevCases, caseSet);
+ctx.testCount = { cases: caseSet.cases.length, manual: caseSet.manual.length };
+const { planMd, screens } = buildPlan(spec, ctx);
 mkdirSync(`${outDir}/screens`, { recursive: true });
 writeFileSync(`${outDir}/plan.md`, planMd);
 for (const [id, md] of Object.entries(screens)) writeFileSync(`${outDir}/screens/${id}.md`, md);
+writeFileSync(`${outDir}/tests.json`, JSON.stringify(caseSet, null, 2) + '\n');
+writeFileSync(`${outDir}/tests.md`, renderTestsMd(caseSet, caseDiff, { hasApiDoc: !!ctx.apiDoc, prev: prevCases }));
 process.stdout.write(`已生成 ${outDir}/plan.md 和 ${Object.keys(screens).length} 个页面文件\n`);
+process.stdout.write(`测试用例 ${caseSet.cases.length} 条（${prevCases ? `新增 ${caseDiff.added.length} · 变化 ${caseDiff.changed.length} · 删掉 ${caseDiff.removed.length}` : '首次生成'}），人工检查 ${caseSet.manual.length} 条\n`);
 process.exit(sum.error ? 1 : 0);

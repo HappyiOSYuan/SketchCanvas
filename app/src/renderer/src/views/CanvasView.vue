@@ -14,6 +14,7 @@ import ConfirmModal from '../components/ConfirmModal.vue';
 import ConflictModal from '../components/ConflictModal.vue';
 import DialogApis from '../components/DialogApis.vue';
 import DialogFlows from '../components/DialogFlows.vue';
+import DialogNotes from '../components/DialogNotes.vue';
 import DockBar from '../components/DockBar.vue';
 import EntryNode from '../components/EntryNode.vue';
 import FlowNode from '../components/FlowNode.vue';
@@ -43,7 +44,7 @@ import { useReducedMotion } from '../lib/useReducedMotion';
 import { MAX_CARDS, finishDeal, startDeal } from '../lib/dealIn';
 import {
   canvasBus, closeOverlays, commit, draftBust, copyKickoff, createBlankPage, createPageFromImage, createPagesFromSheet, deleteLink, deleteScreen, flash, flushChecks, focusFinding, markMoved, openPopover, openSheet, params, readiness,
-  goStart, leaveToStart, openDir, recheck, redo, renameScreen, setExistingPick, setSource, requestReveal, save, saveBeforeLeave, saveCopyAs, screenIds, store, undo,
+  goStart, leaveToStart, openDir, openNotes, recheck, redo, renameScreen, setExistingPick, setSource, requestReveal, save, saveBeforeLeave, saveCopyAs, screenIds, store, undo,
 } from '../store';
 import type { MenuAction } from '../../../shared/api';
 
@@ -783,7 +784,8 @@ function installShotHooks() {
       if (s) { openSheet(s.id, 'basic'); requestReveal([s.id]); }
       return s?.id ?? null;
     },
-    openDialog(which: 'apis' | 'flows') { store.ui.dialog = which; },
+    openDialog(which: 'apis' | 'flows' | 'notes') { store.ui.dialog = which; },
+    openNote(id: string) { openNotes(id); },
     failSave(msg: string) { store.saveError = msg; },
     hover(id: string | null) { store.ui.hoverEdge = id; },
     copyKickoff,
@@ -908,6 +910,7 @@ async function doSave() { if (await save()) flash('已保存'); }
       @kickoff="copyKickoff"
       @open-apis="store.ui.dialog = 'apis'"
       @open-flows="store.ui.dialog = 'flows'"
+      @open-notes="openNotes()"
       @home="leaveToStart"
     />
     <Transition :css="false" v-bind="todoGrow">
@@ -937,6 +940,7 @@ async function doSave() { if (await save()) flash('已保存'); }
     <Transition :css="false" v-bind="bigwinGrow">
       <DialogApis v-if="store.ui.dialog === 'apis'" />
       <DialogFlows v-else-if="store.ui.dialog === 'flows'" />
+      <DialogNotes v-else-if="store.ui.dialog === 'notes'" />
     </Transition>
     <Transition name="split">
       <SplitOverlay

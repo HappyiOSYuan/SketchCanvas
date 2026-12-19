@@ -20,7 +20,7 @@ const props = defineProps<{
   /** 待文档接口：数量、徽标文字、悬停列表；没有时为 null */
   pending?: { count: number; text: string; title: string } | null;
 }>();
-const emit = defineEmits<{ togglePanel: []; save: []; recheck: []; reveal: []; kickoff: []; openApis: []; openFlows: []; home: [] }>();
+const emit = defineEmits<{ togglePanel: []; save: []; recheck: []; reveal: []; kickoff: []; openApis: []; openFlows: []; openNotes: []; home: [] }>();
 
 const menuOpen = ref(false);
 const ok = computed(() => (props.readiness?.designErrors ?? 0) === 0);
@@ -40,11 +40,12 @@ const rest = computed(() => {
   // 顶部只看设计门；写代码前 / 验收前的项留在待办面板里（AI 会在停点问或补）
   return props.compact ? '' : '查看待办';
 });
-function pick(a: 'recheck' | 'reveal' | 'apis' | 'flows') {
+function pick(a: 'recheck' | 'reveal' | 'apis' | 'flows' | 'notes') {
   menuOpen.value = false;
   if (a === 'recheck') emit('recheck');
   else if (a === 'reveal') emit('reveal');
   else if (a === 'apis') emit('openApis');
+  else if (a === 'notes') emit('openNotes');
   else emit('openFlows');
 }
 const kickTitle = computed(() => {
@@ -85,6 +86,7 @@ const kickTitle = computed(() => {
         <div v-if="menuOpen" class="menu" @mouseleave="menuOpen = false">
           <button @click="pick('apis')"><Icon name="file-text" />接口与清单<kbd>⌘.</kbd></button>
           <button @click="pick('flows')"><Icon name="workflow" />流程与决策</button>
+          <button data-test="menu-notes" @click="pick('notes')"><Icon name="file-text" />说明条目</button>
           <div class="menu-note">可选：AI 会在写代码前问你、验收前自己补</div>
           <div class="menu-sep" />
           <button @click="pick('recheck')"><Icon name="refresh-cw" />重新检查</button>

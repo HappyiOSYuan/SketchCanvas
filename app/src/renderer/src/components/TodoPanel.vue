@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { Finding } from '../../../shared/api';
-import { findingTitle, plainMessage } from '../lib/findings';
+import { findingTitle, noteIdOfFinding, plainMessage } from '../lib/findings';
 import { focusFinding, screenIds, store } from '../store';
 import Icon from './Icon.vue';
 
@@ -31,7 +31,7 @@ const groups = computed(() => {
 
 const shown = (f: Finding) => plainMessage(f);
 function go(f: Finding) {
-  if (!f.screen) return;
+  if (!f.screen && !noteIdOfFinding(f)) return;
   focusFinding(f);
 }
 const listFor = (k: 'code' | 'accept') => (k === 'code' ? codeExtra.value : acceptExtra.value);
@@ -47,7 +47,7 @@ const listFor = (k: 'code' | 'accept') => (k === 'code' ? codeExtra.value : acce
       <div v-if="!groups.length" class="td-ok"><Icon name="circle-check" />设计门没有待办，可以开工</div>
       <div v-for="g in groups" :key="g.screen ?? '_module'" class="td-group">
         <div class="td-gt"><span v-if="g.screen" class="mono">{{ g.screen }}</span><span v-else>模块 / 流程</span><span class="badge err">{{ g.items.length }}</span></div>
-        <button v-for="(f, i) in g.items" :key="i" class="td-item" :class="{ plain: !f.screen }" :title="findingTitle(f)" @click="go(f)">
+        <button v-for="(f, i) in g.items" :key="i" class="td-item" :class="{ plain: !f.screen && !noteIdOfFinding(f) }" :title="findingTitle(f)" @click="go(f)">
           <Icon name="circle-alert" /><span>{{ shown(f) }}</span>
         </button>
       </div>

@@ -38,7 +38,7 @@ function scalarText(value: unknown, oldType?: string | null): string {
     if (multi || (oldType && oldType.startsWith('BLOCK'))) s.type = 'QUOTE_DOUBLE';
     else if (oldType === 'QUOTE_DOUBLE' || oldType === 'QUOTE_SINGLE' || oldType === 'PLAIN') s.type = oldType;
   }
-  return new Document(s).toString({ lineWidth: 0 }).replace(/\n$/, '');
+  return new Document(s).toString({ lineWidth: 0, doubleQuotedMinMultiLineLength: Number.MAX_SAFE_INTEGER }).replace(/\n$/, '');
 }
 
 /** 任意值转成一段可以嵌在任何位置的 YAML：标量按需引号，集合用流式写法。 */
@@ -50,7 +50,7 @@ function valueText(value: unknown, oldType?: string | null): string {
     Seq(_k, n) { n.flow = true; },
     Scalar(_k, n) { if (typeof n.value === 'string' && n.value.includes('\n')) n.type = 'QUOTE_DOUBLE'; },
   });
-  return d.toString({ lineWidth: 0 }).replace(/\n$/, '');
+  return d.toString({ lineWidth: 0, doubleQuotedMinMultiLineLength: Number.MAX_SAFE_INTEGER }).replace(/\n$/, '');
 }
 
 const keyText = (k: string | number) => scalarText(String(k));

@@ -164,6 +164,8 @@ export interface SaApi {
   ocrNavTitle(dir: string, rel: string): Promise<string | null>;
   /** 识别一张图（PNG 字节）里的全部文字行（x 为中心、top 为距顶比例，归一化）；工具不可用返回 null */
   ocrLines(png: Uint8Array): Promise<{ text: string; x: number; top: number; h: number }[] | null>;
+  /** 识别包内草稿图（相对路径）里的全部文字行；读不到 / 工具不可用返回 null */
+  ocrLinesOfDraft(dir: string, rel: string): Promise<{ text: string; x: number; top: number; h: number }[] | null>;
   recheck(dir: string): Promise<GateChecks | null>;
   revealInFinder(path: string): Promise<void>;
   openInEditor(path: string): Promise<void>;

@@ -9,10 +9,11 @@ import { isVariant, unconfirmedStates, variantIdsOf } from '../lib/specEdit';
 import { useReducedMotion } from '../lib/useReducedMotion';
 import {
   acceptOcrSuggest, addAttachment, clearField, confirmAllDefaults, confirmKind, deleteScreen, deleteLink, draftBust, editField, links, openPopover, renameScreen, replaceDraft, setDraftNone,
-  removeAttachment, requestReveal, screenById, screenIds, setExistingChange, setExistingPick, setKind, setSource, setVariantOf, changeVariantMain, openSheet, store, addLink, updateLink,
+  removeAttachment, openNotes, requestReveal, screenById, screenIds, setExistingChange, setExistingPick, setKind, setSource, setVariantOf, changeVariantMain, openSheet, store, addLink, updateLink,
 } from '../store';
 import type { Link } from '../../../shared/api';
 import { cleanLink } from '../lib/specEdit';
+import { firstLines, notesForScreen } from '../lib/notes';
 import DirPicker from './DirPicker.vue';
 import FilePicker from './FilePicker.vue';
 import ImageViewer from './ImageViewer.vue';
@@ -89,6 +90,18 @@ async function pasteAttachment() {
   if (!png) { store.toast = '剪贴板里没有图片'; return; }
   await addAttachment(s.id, png);
 }
+const codeVal = computed(() => (typeof screen.value?.code === 'string' ? screen.value.code : ''));
+const codeDup = computed(() => {
+  const c = codeVal.value.trim();
+  const me = screen.value?.id;
+  return !!c && (Array.isArray(store.spec.screens) ? store.spec.screens : []).some((x) => x && x.id !== me && typeof x.code === 'string' && x.code.trim() === c);
+});
+function onCode(v: string) {
+  const s = screen.value;
+  if (!s) return;
+  if (v.trim() === '') clearField(s.id, ['code'], '文档编号'); else editField(s.id, ['code'], v, '文档编号');
+}
+const pageNotes = computed(() => (screen.value ? notesForScreen(store.spec, screen.value.id) : []));
 const dirIsDefault = computed(() => !screen.value?.dir);
 const effectiveDir = computed(() => screen.value?.dir || defaultDir.value);
 const draftRel = computed(() => (screen.value && typeof screen.value.draft === 'string' && screen.value.draft !== 'none' && screen.value.draft !== '' ? screen.value.draft : ''));
@@ -305,6 +318,11 @@ function close() { store.ui.sheetId = null; }
           <input v-model="idDraft" class="input mono" :class="{ bad: idError }" data-focus="basic-first" @blur="commitId" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()" />
           <div v-if="idError" class="lf-hint bad">{{ idError }}<button v-if="dupTarget" class="btn sm dup-btn" data-test="dup-to-variant" @mousedown.prevent @click="makeVariantOfDup">设为 {{ dupTarget }} 的另一种展示</button></div>
         </div>
+        <div class="fld2" data-test="doc-code">
+          <div class="field-label"><span>文档编号 <span class="mono">code</span></span><span class="hint">可选 · 文档里的页面编号，如 G7；说明提到会自动关联</span></div>
+          <input class="input mono" :class="{ bad: codeDup }" :value="codeVal" placeholder="例：A12" @input="onCode(($event.target as HTMLInputElement).value)" />
+          <div v-if="codeDup" class="lf-hint bad">别的页面已经用了这个编号</div>
+        </div>
         <div v-if="isVar" class="variant-inherit" data-test="variant-inherit">类型、接口、状态表等以 <template v-if="mainId"><button class="linklike mono" @click="openSheet(mainId)">{{ mainId }}</button></template><template v-else>主页面</template> 为准。</div>
         <div v-if="!isEx && !isVar" class="fld2">
           <div class="field-label"><span>导航标题 <span class="mono">title</span></span><span v-if="ocrTitled" class="derived" data-test="ocr-tag"><em>图中识别</em></span><span v-else class="hint">留空 = 模块名</span></div>
@@ -348,6 +366,13 @@ function close() { store.ui.sheetId = null; }
             </div>
           </div>
           <button class="btn sm" @click="pasteAttachment"><Icon name="copy" />粘贴添加</button>
+        </div>
+        <div v-if="pageNotes.length" class="fld2" data-test="page-notes">
+          <div class="field-label"><span>说明 <span class="mono">notes</span></span><span class="hint">挂到本页的需求说明（{{ pageNotes.length }} 条）</span></div>
+          <button v-for="n in pageNotes" :key="n.index" class="note-item" :title="n.note.text" @click="openNotes(n.note.id)">
+            <b>{{ n.note.id }}</b><span v-if="n.moduleScope && !n.explicit.includes(screen.id)" class="nt-sc">整个模块</span><span v-else-if="!n.explicit.includes(screen.id)" class="nt-sc">自动关联</span>
+            <span class="nt-tx">{{ firstLines(n.note.text) || '（还没有文字）' }}</span>
+          </button>
         </div>
         <div v-if="!isEx && !isVar" class="fld2">
           <div class="field-label"><span>代码目录 <span class="mono">dir</span></span><span v-if="dirIsDefault" class="tag-default">默认 = module.dir</span></div>

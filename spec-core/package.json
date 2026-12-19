@@ -8,7 +8,8 @@
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "check": "tsx src/cli.ts",
-    "plan": "tsx src/plan-cli.ts"
+    "plan": "tsx src/plan-cli.ts",
+    "escapes": "tsx src/escapes-cli.ts"
   },
   "dependencies": {
     "yaml": "^2.6.0"

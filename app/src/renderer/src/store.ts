@@ -6,7 +6,9 @@ import type { MenuAction } from '../../shared/api';
 import { saveSpec } from '../../main/saveSpec';
 import type { ApiDoc, ApiDocChange, ApiRef, CanvasFile, Finding, GateChecks, Link, PackageData, ParseErrorInfo, Screen, Spec, TestsResult } from '../../shared/api';
 import { decideExternal } from './lib/externalChange';
-import { parseS04, whenFor } from './lib/findings';
+import { noteIdOfFinding, parseS04, whenFor } from './lib/findings';
+import { addNotesPatches, entriesFromImage, notesOf, renameNoteMarkPatches, unrecognizedAttachments } from './lib/notes';
+import type { Note } from './lib/notes';
 import { inTrunkSpecs, kickoffCommand, tildePath } from './lib/kickoff';
 import { GRID, alignRows, alignSnap } from './lib/align';
 import { cardHeight, setDraftAspect } from './lib/draftSize';
@@ -46,7 +48,9 @@ interface UIState {
   selectedNode: string | null;
   confirm: { title: string; lines: string[]; okText: string; danger?: boolean; run: () => void } | null;
   /** 居中大浮窗（更多菜单里的两个窗口）；打开时右侧浮卡和连线气泡暂隐，关闭后恢复 */
-  dialog: 'apis' | 'flows' | null;
+  dialog: 'apis' | 'flows' | 'notes' | null;
+  /** 说明窗打开后要定位的条目 id（配合 focusTick） */
+  noteFocus: string | null;
   /** 开工指令按钮的「已复制」状态（2 秒） */
   kickoffCopied: boolean;
   /** 换接口文档的变化清单确认窗（replace = 选了新文件、确认后才替换；confirm = 原地改了、确认这一版） */
@@ -90,7 +94,7 @@ interface State {
 
 const blankUi = (): UIState => ({
   sheetId: null, sheetSection: null, sheetFocus: null, focusTick: 0, popover: null, todoOpen: false, renamingId: null,
-  hoverNode: null, hoverEdge: null, selectedEdge: null, selectedNode: null, confirm: null, apiDocDiff: null, reveal: null, dialog: null, kickoffCopied: false,
+  hoverNode: null, hoverEdge: null, selectedEdge: null, selectedNode: null, confirm: null, apiDocDiff: null, reveal: null, dialog: null, noteFocus: null, kickoffCopied: false,
 });
 
 export const store = reactive<State>({
@@ -616,22 +620,34 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
 
   const attach = new Map<string, string[]>();
   let noteN = 0;
-  let skipped = 0;
+  const noteParts: { rel: string; png: Uint8Array; pid?: string }[] = [];
   const writes: { rel: string; png: Uint8Array }[] = [];
   for (const i of pageIdx) writes.push({ rel: draftRelOf(ids.get(i)!), png: parts[i].png });
   parts.forEach((p, i) => {
     if (p.kind !== 'note') return;
     const to = p.attachTo === null ? undefined : remap.get(p.attachTo);
     const pid = to === undefined ? undefined : ids.get(to);
-    if (!pid) { skipped++; return; }
     const rel = `drafts/notes/${stamp}-${++noteN}.png`;
     writes.push({ rel, png: p.png });
-    attach.set(pid, [...(attach.get(pid) ?? []), rel]);
+    noteParts.push({ rel, png: p.png, pid });
+    if (pid) attach.set(pid, [...(attach.get(pid) ?? []), rel]);
   });
   const overviewRel = input.overview ? `drafts/overview/${stamp}.png` : null;
   if (overviewRel && input.overview) writes.push({ rel: overviewRel, png: input.overview });
   for (const w of writes) {
     if (!(await window.sa.writeDraft(pkg.dir, w.rel, w.png))) { flash(`图片写不进 ${w.rel}，没有新建页面`); return null; }
+  }
+
+  // 说明图识别成文字条目（识别是异步的：先识别完再 commit）；没挂页面的也进 module.notes，由检查（S21）提醒
+  const taken = notesOf(store.spec).map((n) => n.id);
+  const noteEntries: Note[] = [];
+  let ocrFailed = false;
+  for (const np of noteParts) {
+    let lines: Awaited<ReturnType<typeof window.sa.ocrLines>> = null;
+    try { lines = await window.sa.ocrLines(np.png); } catch { lines = null; }
+    if (!lines) ocrFailed = true;
+    const es = entriesFromImage(np.rel, lines, np.pid ? [np.pid] : [], taken);
+    for (const e of es) { taken.push(e.id); noteEntries.push(e); }
   }
 
   // 摆放：中心 y 聚成行、中心 x 聚成列（说明框也参与，上排子页才留在原来那一列）；只留有页面的行 / 列
@@ -688,6 +704,7 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
     for (const id of newIds) positions[id] = { x: positions[id].x + dx, y: positions[id].y + dy };
   }
   if (overviewRel) patches.push(...addOverviewPatches(store.spec, overviewRel));
+  patches.push(...addNotesPatches(store.spec, noteEntries));
   if (!commit(`拆图新建 ${newIds.length} 个页面`, patches, { positions })) return null;
 
   store.kindDefault = [...store.kindDefault, ...newIds];
@@ -697,7 +714,9 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
   store.ui.sheetId = null;
   store.ui.popover = null;
   for (const id of newIds) void autoTitle(id, draftRelOf(id));
-  if (skipped) flash(`有 ${skipped} 段说明没有挂到任何页面，已跳过`);
+  const loose = noteParts.filter((x) => !x.pid).length;
+  if (loose) flash(`有 ${loose} 段说明还没挂页面，在「说明」里指定`);
+  else if (ocrFailed && noteParts.length) flash('说明图没能识别成文字，在「说明」里补上文字');
   return newIds;
 }
 
@@ -716,6 +735,99 @@ export async function addAttachment(id: string, png: Uint8Array): Promise<boolea
 /** 去掉第 ai 张附图：只改 spec，文件留在 drafts/ 里。 */
 export function removeAttachment(id: string, ai: number) {
   commit(`${id} 去掉附图`, removeAttachmentPatches(store.spec, id, ai));
+}
+
+// ---------- 说明条目（module.notes） ----------
+
+const notePath = (i: number, key?: string): YamlPath => ['module', 'notes', i, ...(key ? [key] : [])];
+const noteAt = (i: number): Note | undefined => notesOf(store.spec)[i];
+
+/** 旧包迁移：页面附图里还没识别成条目的图，逐张识别并一次 commit；返回新增条目数。 */
+export async function recognizeAttachments(): Promise<number> {
+  const pkg = store.pkg;
+  if (!pkg) return 0;
+  const todo = unrecognizedAttachments(store.spec);
+  if (!todo.length) return 0;
+  const taken = notesOf(store.spec).map((n) => n.id);
+  const entries: Note[] = [];
+  let failed = 0;
+  for (const t of todo) {
+    let lines: Awaited<ReturnType<typeof window.sa.ocrLines>> = null;
+    try { lines = await window.sa.ocrLinesOfDraft(pkg.dir, t.rel); } catch { lines = null; }
+    if (!lines) failed++;
+    for (const e of entriesFromImage(t.rel, lines, t.screens, taken)) { taken.push(e.id); entries.push(e); }
+  }
+  if (store.pkg?.dir !== pkg.dir) return 0;
+  if (!commit(`识别 ${todo.length} 张附图成说明条目`, addNotesPatches(store.spec, entries))) return 0;
+  flash(failed ? `识别了 ${todo.length - failed} 张；${failed} 张没识别出文字，在「说明」里补` : `已识别 ${entries.length} 条说明，核对一下文字`);
+  return entries.length;
+}
+
+/** 改说明文字：连续输入合并成一步；文字一改就去掉 ocr 标记（不再是识别原样） */
+export function editNoteText(i: number, text: string) {
+  const n = noteAt(i);
+  if (!n) return;
+  const patches = setPath(store.spec, notePath(i, 'text'), text);
+  if (n.ocr !== undefined && text !== n.text) patches.push(...delPath(store.spec, notePath(i, 'ocr')));
+  commit(`说明 ${n.id} 文字`, patches, { coalesce: `note:${i}:text` });
+}
+/** 「确认无误」：识别的文字核对过了，去掉 ocr */
+export function confirmNote(i: number) {
+  const n = noteAt(i);
+  if (n) commit(`确认说明 ${n.id}`, delPath(store.spec, notePath(i, 'ocr')));
+}
+/** 改条目编号（模块内唯一；字段上标记它的 note 一起改）。返回错误说明，成功 null。 */
+export function renameNote(i: number, raw: string): string | null {
+  const n = noteAt(i);
+  if (!n) return '条目不存在';
+  const id = raw.trim();
+  if (id === n.id) return null;
+  if (!id) return '编号不能为空';
+  if (notesOf(store.spec).some((x, k) => k !== i && x.id === id)) return `已经有编号 ${id} 的说明`;
+  const ok = commit(`说明 ${n.id} 改编号为 ${id}`, [...setPath(store.spec, notePath(i, 'id'), id), ...renameNoteMarkPatches(store.spec, n.id, id)]);
+  return ok ? null : '没能写入 spec';
+}
+export function setNoteScreens(i: number, ids: string[]) {
+  const n = noteAt(i);
+  if (!n) return;
+  commit(`说明 ${n.id} 归属页面`, ids.length ? setPath(store.spec, notePath(i, 'screens'), ids) : delPath(store.spec, notePath(i, 'screens')));
+}
+export function toggleNoteScreen(i: number, sid: string) {
+  const n = noteAt(i);
+  if (!n) return;
+  const cur = Array.isArray(n.screens) ? n.screens.filter((x) => typeof x === 'string') : [];
+  setNoteScreens(i, cur.includes(sid) ? cur.filter((x) => x !== sid) : [...cur, sid]);
+}
+export function setNoteScope(i: number, on: boolean) {
+  const n = noteAt(i);
+  if (!n) return;
+  commit(`说明 ${n.id} ${on ? '适用整个模块' : '不再适用整个模块'}`, on ? setPath(store.spec, notePath(i, 'scope'), 'module') : delPath(store.spec, notePath(i, 'scope')));
+}
+/** 「本期不做 / 只是背景」：skip 为 null = 取消；原因逐字输入合并成一步 */
+export function setNoteSkip(i: number, skip: { kind: 'out_of_scope' | 'background'; reason: string } | null) {
+  const n = noteAt(i);
+  if (!n) return;
+  commit(`说明 ${n.id} ${skip ? '标记不做' : '取消不做'}`, skip ? setPath(store.spec, notePath(i, 'skip'), skip) : delPath(store.spec, notePath(i, 'skip')), { coalesce: `note:${i}:skip` });
+}
+/** 说明里提到、包里没有的页面编号：新建一页「工程里已有」（要改），code 写成这个编号；放在画布最右边。返回页面 id。 */
+export function createExistingPageForCode(code: string): string | null {
+  if (!store.pkg) return null;
+  const used = screenIds.value;
+  const id = ID_RE.test(code) && !used.includes(code) ? code : uniqueId(used, 'Page');
+  const ex = screenIds.value.flatMap((x) => (store.positions[x] ? [store.positions[x]] : []));
+  const at = ex.length ? { x: Math.max(...ex.map((p) => p.x)) + PAGE_W + 160, y: Math.min(...ex.map((p) => p.y)) } : { x: 0, y: 0 };
+  const s = { ...blankScreen(id), code, existing: { file: '', class: '', change: 'modify' as const } };
+  const ok = commit(`新建已有页面 ${id}`, addScreenPatches(store.spec, s as Screen), { positions: { [id]: { x: Math.round(at.x), y: Math.round(at.y) } } });
+  return ok ? id : null;
+}
+
+/** 打开说明窗，可选定位到某条 */
+export function openNotes(id: string | null = null) {
+  const ui = store.ui;
+  ui.popover = null;
+  ui.dialog = 'notes';
+  ui.noteFocus = id;
+  ui.focusTick++;
 }
 
 /** 后台识别草稿图里的导航标题：title 为空就写入（单独一步「识别导航标题」，可撤销），已填且不同就记成提示。 */
@@ -992,6 +1104,8 @@ export function requestReveal(ids: string[], withPopover = false) {
 export function focusFinding(f: Finding) {
   const sid = f.screen;
   const m = f.message;
+  const nid = noteIdOfFinding(f);
+  if (nid && ['S21', 'S22', 'S13', 'S01'].includes(f.id)) { openNotes(nid); return; }
   if (f.id === 'S04') {
     const mm = parseS04(m);
     if (sid && mm) {
