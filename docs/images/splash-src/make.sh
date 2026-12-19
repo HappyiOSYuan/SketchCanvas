@@ -1,5 +1,5 @@
 #!/bin/sh
-# 重新生成 docs/images/splash.gif。需要：Node 22、本机 Chrome、ffmpeg。
+# 重新生成 docs/images/splash-icon.gif。需要：Node 22、本机 Chrome、ffmpeg。
 # 首次在本目录执行一次：npm i --no-save playwright
 set -e
 cd "$(dirname "$0")"
