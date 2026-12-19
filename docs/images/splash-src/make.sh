@@ -8,9 +8,9 @@ node build.mjs
 node shoot.mjs "$TMP/frames"
 ffmpeg -y -loglevel error -framerate 25 -i "$TMP/frames/f%04d.png" -vf "palettegen=max_colors=256:stats_mode=diff" "$TMP/pal.png"
 ffmpeg -y -loglevel error -framerate 25 -i "$TMP/frames/f%04d.png" -i "$TMP/pal.png" \
-  -lavfi "paletteuse=dither=sierra2_4a:diff_mode=rectangle" -loop 0 ../splash.gif
+  -lavfi "paletteuse=dither=sierra2_4a:diff_mode=rectangle" -loop 0 ../splash-icon.gif
 ffmpeg -y -loglevel error -i "$TMP/frames/f%04d.png" \
   -vf "select='eq(n\,12)+eq(n\,35)+eq(n\,52)+eq(n\,80)',tile=2x2:padding=8:color=white" -frames:v 1 "$TMP/preview.png"
 rm -rf "$TMP/frames"
-ls -l ../splash.gif
+ls -l ../splash-icon.gif
 echo "四帧预览：$TMP/preview.png"

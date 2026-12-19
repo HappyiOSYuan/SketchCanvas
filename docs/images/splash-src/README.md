@@ -1,6 +1,6 @@
 # README 顶部动画的源文件
 
-生成 `docs/images/splash.gif`（960×360，4.8 秒循环，25fps）。
+生成 `docs/images/splash-icon.gif`（960×360，4.8 秒循环，25fps）。
 
 - `template.html`：动画页面，暴露 `window.render(t)`，按时间 t 设置各元素状态（纯函数，不依赖播放历史）。图标位置写作 `__SVG__`。
 - `build.mjs`：把 `app/build/icon.svg` 嵌进去，生成 `splash.html`（不入库）。
