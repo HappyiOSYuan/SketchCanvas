@@ -39,6 +39,7 @@ const api: SaApi = {
   renderPdf: (src) => ipcRenderer.invoke('pdf:render', src),
   ocrNavTitle: (dir, rel) => ipcRenderer.invoke('draft:ocrNavTitle', dir, rel),
   ocrLines: (png) => ipcRenderer.invoke('ocr:lines', png),
+  ocrLinesOfDraft: (dir, rel) => ipcRenderer.invoke('ocr:linesOfDraft', dir, rel),
   recheck: (dir) => ipcRenderer.invoke('pkg:recheck', dir),
   revealInFinder: (p) => ipcRenderer.invoke('shell:reveal', p),
   openInEditor: (p) => ipcRenderer.invoke('shell:openInEditor', p),

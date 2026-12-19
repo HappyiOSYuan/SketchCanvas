@@ -9,6 +9,8 @@ import {
   ACTIONS, COMPONENTS, EXISTING_CHANGES, KINDS, ON_VALUES, PRESENT_STYLES,
 } from './types.js';
 import { GATES, RULE_GATE, WARN_BEFORE_GATE, hasRefOrEndpoint, isPendingApi } from './types.js';
+import { analyzeNotes } from './notes.js';
+import { DISPLAY_KINDS, NOTE_SKIP_KINDS } from './types.js';
 import { apiDocChangeFindings, diffApiDocs, readApiDocLock, sha256 } from './apidiff.js';
 import type { ApiDocLock } from './apidiff.js';
 import type { ApiRef, BranchDecl, Finding, Gate, Level, Link, Screen, Spec } from './types.js';
@@ -48,7 +50,7 @@ const isExisting = (s: unknown) => isObj(s) && s.existing !== undefined && s.exi
 /** 声明了 variant_of 的页面 = 某页的另一种展示，不是新类 */
 const isVariant = (s: unknown) => isObj(s) && s.variant_of !== undefined && s.variant_of !== null;
 /** 展示页只允许写这些字段，其余以主页面为准 */
-const VARIANT_FIELDS = ['id', 'variant_of', 'when', 'draft', 'attachments', 'note', 'prompts', 'messages'];
+const VARIANT_FIELDS = ['id', 'variant_of', 'when', 'draft', 'attachments', 'note', 'prompts', 'messages', 'display'];
 
 export { parseWhen };
 export interface CheckOptions { gate?: Gate }
@@ -385,6 +387,9 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
     if (!isObj(msg)) return;
     if (!COMPONENTS.includes(msg.component)) add('S07', 'error', `${where} 的 component「${msg.component}」不在枚举 ${COMPONENTS.join('/')} 内`, screen);
     if (!str(msg.text)) add('S07', 'error', `${where} 的 text 不能为空（可写「按清单 T26 原文」）`, screen);
+    else if (/^(见|同(?!步)|参见|参考|如上|同上)/.test(msg.text.trim()) || /^见\s*\S+\.messages/.test(msg.text.trim())) {
+      add('S07', 'error', `${where} 的 text 是转述（「${msg.text}」）：写原文，或写「按清单 Txx 原文」/「接口返回的 <字段> 原文」`, screen);
+    }
   }
   links.forEach((l, i) => {
     if (l.message) checkMessage(l.message, `links[${i}]（${l.from}）`, typeof l.from === 'string' ? l.from : undefined);
@@ -466,6 +471,85 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
     const r = ctx.classes[e.from];
     if (r === undefined) add('S11', 'info', `entries：查找 ${e.from} 超时（5s），未能确认`);
     else if (!r) add('S11', 'warn', `entries：在 module.repo 下找不到 ${e.from}.swift / .m`);
+  }
+
+  // ---- S21 / S22 说明条目
+  checkNotes();
+  function checkNotes() {
+    // 页面 code 唯一
+    const codeOwner = new Map<string, string>();
+    for (const s of screens) {
+      if (s.code === undefined || !str(s.id)) continue;
+      if (!str(s.code)) { add('S01', 'error', `${s.id}：code 必须是非空字符串（文档里的页面编号）`, s.id); continue; }
+      const c = s.code.trim();
+      if (codeOwner.has(c)) add('S01', 'error', `页面 code 重复：${c}（${codeOwner.get(c)}、${s.id}）`, s.id);
+      else codeOwner.set(c, s.id);
+    }
+    const rawNotes = arr<Obj>(m.notes);
+    const seen = new Set<string>();
+    rawNotes.forEach((n, i) => {
+      if (!isObj(n)) { add('S01', 'error', `module.notes[${i}] 必须是映射`); return; }
+      if (!str(n.id)) add('S01', 'error', `module.notes[${i}] 缺少 id`);
+      else if (seen.has(n.id.trim())) add('S01', 'error', `说明条目 id 重复：${n.id}`);
+      else seen.add(n.id.trim());
+      if (n.image !== undefined && str(n.image)) {
+        if (!inDrafts(n.image)) add('S01', 'warn', `说明 ${n.id}：图片不在 drafts/ 下：${n.image}`);
+        else if (ctx.fileExists && !ctx.fileExists(n.image)) add('S01', 'warn', `说明 ${n.id}：图片不存在：${n.image}`);
+      }
+    });
+    const analysis = analyzeNotes(raw as unknown as Spec);
+    const head = (t: unknown) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > 30 ? `${x.slice(0, 30)}…` : x; };
+    for (const info of analysis.notes) {
+      const n = info.note as unknown as Obj;
+      const id = String(n.id ?? `#${info.index}`);
+      if (info.skipped) {
+        const sk = n.skip as Obj;
+        if (!NOTE_SKIP_KINDS.includes(sk.kind)) add('S21', 'error', `说明 ${id}：skip.kind 只能是 ${NOTE_SKIP_KINDS.join(' / ')}（本期不做 / 只是背景）`);
+        if (!str(sk.reason)) add('S13', 'error', `说明 ${id}：skip 没写原因`);
+        continue;
+      }
+      if (n.scope !== undefined && n.scope !== 'module') add('S21', 'error', `说明 ${id}：scope 只能是 module`);
+      for (const sid of arr<unknown>(n.screens)) if (!hasScreen(sid)) add('S21', 'error', `说明 ${id}：screens 里的「${String(sid)}」不是已有页面`);
+      for (const a of info.auto) add('S21', 'info', `说明 ${id} 提到 ${a.code}，自动关联到 ${a.screen}`, a.screen);
+      if (info.unmatched.length) {
+        add('S21', 'warn', `说明 ${id} 提到 ${info.unmatched.join('、')}，需求包里没有 code=${info.unmatched.join(' / ')} 的页面：多半是包外的已有页面，加一页 existing（change: modify），或把这条标「本期不做」`);
+      }
+      if (n.ocr === true) add('S21', 'warn', `说明 ${id} 的文字是识别出来的，还没确认（在画布里核对后改一下即可）`);
+      if (!info.attached) add('S21', 'error', `说明 ${id} 没挂到任何页面：挂到页面 / 模块，或标「本期不做」「只是背景」并写原因（${head(n.text)}）`);
+      // S22 落字段
+      if (!info.landed) add('S22', 'error', `说明 ${id} 还没落到需求包字段（连线 / 提示 / 输入 / 状态 / 流程 / 展示 display / 计算 calc），没法结构化就写 manual（${head(n.text)}）`);
+      for (const l of arr<Obj>(n.lands)) {
+        if (!isObj(l) || !hasScreen(l.screen) || !['states', 'on'].includes(l.field)) add('S22', 'error', `说明 ${id}：lands 要写 { screen: 已有页面, field: states 或 on }`);
+      }
+    }
+    for (const d of analysis.danglingMarks) add('S22', 'error', `${d.where}：note「${d.id}」不是 module.notes 里的条目`);
+
+    // display / calc 写法
+    screens.forEach((s, si) => {
+      if (!str(s.id)) return;
+      const sid = s.id;
+      if (s.display !== undefined && !Array.isArray(s.display)) add('S22', 'error', `${sid}：display 必须是列表`, sid);
+      arr<Obj>(s.display).forEach((d, i) => {
+        const tag = `${sid}：display[${i}]`;
+        if (!isObj(d)) { add('S22', 'error', `${tag} 必须是映射`, sid); return; }
+        if (!DISPLAY_KINDS.includes(d.kind)) add('S22', 'error', `${tag} 的 kind「${String(d.kind)}」不在枚举 ${DISPLAY_KINDS.join('/')} 内`, sid);
+        if (!str(d.target)) add('S22', 'error', `${tag} 缺 target（展示的是什么）`, sid);
+        if (d.kind === 'default' && !str(d.value)) add('S22', 'error', `${tag} 是 default，必须写 value（默认文案）`, sid);
+      });
+      if (s.calc !== undefined && !Array.isArray(s.calc)) add('S22', 'error', `${sid}：calc 必须是列表`, sid);
+      arr<Obj>(s.calc).forEach((c, i) => {
+        const tag = `${sid}：calc[${i}]${isObj(c) && str(c.name) ? `（${c.name}）` : ''}`;
+        if (!isObj(c)) { add('S22', 'error', `${tag} 必须是映射`, sid); return; }
+        if (!str(c.name)) add('S22', 'error', `${tag} 缺 name`, sid);
+        if (!isObj(c.inputs) || Object.keys(c.inputs).length === 0) add('S22', 'error', `${tag} 缺 inputs（写清输入）`, sid);
+        if (!str(c.output)) add('S22', 'error', `${tag} 缺 output（写清输出）`, sid);
+        const exs = arr<Obj>(c.examples);
+        if (exs.length < 2) add('S22', 'error', `${tag} 的 examples 至少 2 个「给定 → 期望」（现在 ${exs.length} 个）`, sid);
+        exs.forEach((e, k) => {
+          if (!isObj(e) || !isObj(e.given) || !isObj(e.expect)) add('S22', 'error', `${tag} 的 examples[${k}] 要有 given 和 expect`, sid);
+        });
+      });
+    });
   }
 
   // ---- S20 接口文档换版

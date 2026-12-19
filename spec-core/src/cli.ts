@@ -15,12 +15,17 @@ const args = process.argv.slice(2);
 const json = args.includes('--json');
 const suggest = args.includes('--suggest-tests');
 const acceptDoc = args.includes('--accept-api-doc');
+const noWrite = args.includes('--no-write');
 const oi = args.indexOf('--out');
 const out = oi >= 0 ? args[oi + 1] : undefined;
 const gi = args.indexOf('--gate');
 const gateArg = gi >= 0 ? args[gi + 1] : 'accept';
 const spec = args.find((a, i) => !a.startsWith('--') && (oi < 0 || i !== oi + 1) && (gi < 0 || i !== gi + 1));
 
+if (noWrite && acceptDoc) {
+  process.stderr.write('--no-write 和 --accept-api-doc 不能同时用\n');
+  process.exit(2);
+}
 if (!GATES.includes(gateArg as Gate)) {
   process.stderr.write(`--gate 只能是 ${GATES.join(' / ')}\n`);
   process.exit(2);
@@ -28,7 +33,7 @@ if (!GATES.includes(gateArg as Gate)) {
 const gate = gateArg as Gate;
 
 if (!spec) {
-  process.stderr.write('用法：spec-check <spec.yaml> [--json] [--suggest-tests] [--gate design|code|accept] [--accept-api-doc] [--out report.md]\n');
+  process.stderr.write('用法：spec-check <spec.yaml> [--json] [--suggest-tests] [--gate design|code|accept] [--accept-api-doc] [--no-write] [--out report.md]\n');
   process.exit(2);
 }
 
@@ -59,7 +64,7 @@ if (curDoc) {
   const sha = sha256(curDoc.text);
   headerLines.push(`接口文档：${curDoc.source}（sha256 ${sha.slice(0, 12)}）`);
   if (lockBefore && lockBefore.sha256 !== sha) headerLines.push(`⚠ 接口文档已换版，未确认（锁：${lockBefore.source}，${lockBefore.sha256.slice(0, 12)}）`);
-  if (!lockBefore) writeApiDocLock(specDir, curDoc.source, curDoc.path, curDoc.text);
+  if (!lockBefore && !noWrite) writeApiDocLock(specDir, curDoc.source, curDoc.path, curDoc.text);
 }
 let suggestions;
 if (suggest) {
@@ -73,7 +78,7 @@ if (suggest) {
   suggestions ??= [];
 }
 const md = renderReport(findings, undefined, suggestions, headerLines);
-writeFileSync(resolve(out ?? `${specDir}/report.md`), md);
+if (!noWrite) writeFileSync(resolve(out ?? `${specDir}/report.md`), md);
 const sum = summarize(findings);
 process.stdout.write(json ? JSON.stringify({ ok: sum.error === 0, gate, summary: sum, findings }, null, 2) + '\n' : md);
 process.exit(sum.error ? 1 : 0);

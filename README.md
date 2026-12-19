@@ -106,3 +106,5 @@ Electron + Vue 3 + TypeScript + Vue Flow（画布）；dagre（自动布局）�
 [GNU AGPL-3.0](LICENSE) © 2026 HappyiOSYuan
 
 可以自由使用、修改、再分发；分发修改版，或把修改版作为网络服务提供给别人用时，必须以同样的 AGPL-3.0 协议公开完整源代码。
+
+更新记录见 [CHANGELOG.md](CHANGELOG.md)。

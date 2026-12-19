@@ -389,3 +389,18 @@ function hasSwiftProbe(dir: string): boolean {
     return readdirSync(dir, { withFileTypes: true }).some((e) => (e.isFile() && e.name.endsWith('.swift')) || (e.isDirectory() && hasSwiftProbe(join(dir, e.name))));
   } catch { return false; }
 }
+
+test('S07：转述式文案报错，原文 / 按清单 / 接口返回不报', () => {
+  const texts = (ts: string[]) => {
+    const sp = base();
+    sp.screens[0].messages = ts.map((text) => ({ when: 'x', component: 'toast', text }));
+    return run(sp).filter((f) => f.id === 'S07' && f.level === 'error');
+  };
+  const bad = texts(['见 MainInput.messages', '同上', '参考上一页', '如上']);
+  assert.equal(bad.length, 4);
+  assert.match(bad[0].message, /是转述/);
+  assert.equal(texts(['按清单 T26 原文', '接口返回的 branchTitle 原文（按接口）', '提交成功', '同步失败，请重试', '接口错误信息']).length, 0);
+  const sp = base();
+  sp.links[0].message = { component: 'toast', text: '见 A.messages' };
+  assert.ok(run(sp).some((f) => f.id === 'S07' && /转述/.test(f.message)));
+});

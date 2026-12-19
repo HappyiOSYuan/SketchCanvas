@@ -290,6 +290,13 @@ function registerIpc() {
     if (!abs) return null;
     return ocrNavTitle(abs, { binary: navtitleBinary({ appPath: app.getAppPath(), packaged: app.isPackaged, resourcesPath: process.resourcesPath }) });
   });
+  ipcMain.handle('ocr:linesOfDraft', (_e, dir: string, rel: string) => {
+    const abs = draftAbs(dir, rel);
+    if (!abs) return null;
+    let bytes: Uint8Array;
+    try { bytes = new Uint8Array(readFileSync(abs)); } catch { return null; }
+    return ocrLines(bytes, { binary: navtitleBinary({ appPath: app.getAppPath(), packaged: app.isPackaged, resourcesPath: process.resourcesPath }) });
+  });
   ipcMain.handle('ocr:lines', (_e, png: Uint8Array) => ocrLines(png, { binary: navtitleBinary({ appPath: app.getAppPath(), packaged: app.isPackaged, resourcesPath: process.resourcesPath }) }));
   // 剪贴板里的页面图：PDF（Finder 里拷贝的 .pdf 文件，或别的应用拷出的 PDF 数据）每页一张；否则是那张图
   ipcMain.handle('clipboard:readPages', async () => {
