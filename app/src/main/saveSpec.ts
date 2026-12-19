@@ -23,6 +23,8 @@ function parse(text: string) {
 
 const lineStart = (t: string, i: number) => t.lastIndexOf('\n', i - 1) + 1;
 const lineEnd = (t: string, i: number) => { const n = t.indexOf('\n', i); return n < 0 ? t.length : n; };
+/** 末项范围可能含末尾换行（块映射以块列表结尾时）：追加位置要落在这一项自己的最后一行，不能跑到下一行去 */
+const appendAt = (t: string, end: number) => lineEnd(t, t[end - 1] === '\n' ? end - 1 : end);
 const indentOf = (t: string, i: number) => { const s = lineStart(t, i); return /^[ \t]*/.exec(t.slice(s))![0]; };
 
 function isScalarValue(v: unknown): boolean {
@@ -78,8 +80,9 @@ function applySet(text: string, path: YamlPath, value: unknown): string {
       }
     }
     const oldType = isScalar(existing) ? existing.type : null;
-    // 块标量范围可能含末尾换行，替换后要补回，免得下一行被接到同一行
-    const keepNl = oldType && oldType.startsWith('BLOCK') && text[er[1] - 1] === '\n' ? '\n' : '';
+    // 块标量、以块列表 / 块映射结尾的块映射，范围都可能含末尾换行，替换后要补回，免得下一行被接到同一行
+    const blockEnd = (oldType && oldType.startsWith('BLOCK')) || ((isMap(existing) || isSeq(existing)) && !existing.flow);
+    const keepNl = blockEnd && text[er[1] - 1] === '\n' ? '\n' : '';
     return text.slice(0, er[0]) + valueText(value, oldType) + keepNl + text.slice(er[1]);
   }
 
@@ -125,7 +128,7 @@ function insertIntoMap(text: string, map: YAMLMap, key: string, value: unknown):
   const lastItem = map.items[map.items.length - 1];
   if (!lastItem) throw new SpecSaveError('空的块映射无法追加');
   const indent = indentOf(text, rangeOf(lastItem.key)![0]);
-  const at = lineEnd(text, itemEnd(lastItem));
+  const at = appendAt(text, itemEnd(lastItem));
   return text.slice(0, at) + `\n${indent}${body}` + text.slice(at);
 }
 
@@ -147,7 +150,7 @@ function insertIntoSeq(text: string, seq: YAMLSeq, index: number, value: unknown
   }
   if (!lastItem) throw new SpecSaveError('空的块列表无法追加');
   const indent = indentOf(text, rangeOf(lastItem)![0]);
-  const at = lineEnd(text, itemEnd(lastItem));
+  const at = appendAt(text, itemEnd(lastItem));
   return text.slice(0, at) + `\n${indent}- ${valueText(value)}` + text.slice(at);
 }
 

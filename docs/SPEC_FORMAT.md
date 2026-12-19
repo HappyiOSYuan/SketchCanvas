@@ -9,6 +9,7 @@
    spec.yaml          # 唯一真相源（画布读写它）
    drafts/<页面id>.png
    report.md          # 就绪检查输出（自动生成，别手改）
+   api_doc.lock.json  # 接口文档基线（自动生成，别手改）
    ```
 3. 引用不抄写：接口引用文档条目号，测试引用 T 编号，规则引用工程的开发规范。
 4. 写不出来的就写进 `open`（未决问题），不要编；检查会算出它卡住哪些页面。
@@ -27,7 +28,7 @@ module:
   services: [noteSave]               # 需注册的服务，可选
   overviews: [drafts/overview/20261217-101500.png]   # 可选：总览图（贴进来的原始拼图），只作参考，页面和连线以 spec 为准
   sources:
-    api_doc: api.md                  # 接口文档（相对包目录 / repo，或绝对路径）
+    api_doc: api.md                 # 接口文档（相对包目录 / repo，或绝对路径）；可选：没给时页面接口写 pending，见下
     tests: ModuleDocs/TestChecklists/便签测试清单.md
     tests_sections: [便签 / 列表, 便签 / 编辑]   # 只核对标题含这些文字的小节；省略 = 全部（清单常覆盖多个模块）
   entries:                           # 从现有代码进入本模块
@@ -67,6 +68,7 @@ screens:
           - { value: "2", reason: 已归档的便签不进详情，只在回收站里看 }
         unused: [pageSize]           # 确认不用的返回字段
     # 没有接口的页面写 apis: none
+    # 文档还没给的接口写成待定：- { pending: 提交（文档还没给）, when: 点确定 }，见「接口待文档」
     inputs:
       - field: 标题
         rules: [single_select]
@@ -164,8 +166,8 @@ decisions:                           # 偏离文档 / 清单、口径变更的�
 |---|---|---|
 | S01 | error | 结构与必填项；id 唯一；`link.to`、`flows.screens`、`popTo` 目标、`entries.to` 都指向存在的页面；页面 id 不能还是 `PageN`（会成为类名）；module.dir 在 repo 里已有 `.swift` 代码时报 warn（新页面会建进已有模块）；`attachments` / `overviews` 的文件不存在、或路径不在 `drafts/` 下报 warn |
 | S02 | error | 每个页面有 `apis` 或明确写 `apis: none` |
-| S03 | error | 每个 `ref` / `endpoint` 能在接口文档里找到，两者对得上；请求方式从文档读出（JSON / 表单），写进报告 |
-| S04 | error | **跳转分支覆盖（只对 `branches` 里用户确认的字段）**：它的每个取值（文档列出的，含 null；或 `values` 手填的）在这一页都要有 `when: 字段=值` 的连线，或写进 `ignore` 并给原因。声明了字段但文档没列取值、也没写 `values` → error。程序自动识别出的「疑似跳转字段」（说明里含页面 / 跳转且列了 ≥2 个码）只出 info 提示，不报 error（按返回值跳转只是少数模块的情况） |
+| S03 | error | 每个 `ref` / `endpoint` 能在接口文档里找到，两者对得上；请求方式从文档读出（JSON / 表单），写进报告。文档没配 / 不存在不在这里报（见 S19） |
+| S04 | error | **跳转分支覆盖（只对 `branches` 里用户确认的字段）**：它的每个取值（文档列出的，含 null；或 `values` 手填的）在这一页都要有 `when: 字段=值` 的连线，或写进 `ignore` 并给原因。声明了字段但文档没列取值、也没写 `values` → error。程序自动识别出的「疑似跳转字段」（说明里含页面 / 跳转且列了 ≥2 个码）只出 info 提示，不报 error（按返回值跳转只是少数模块的情况）。文档没到时（待文档接口 / 没配文档）可用 `values` 手填取值照常检查；文档到了后，手填与文档不一致报 warn |
 | S05 | error | 状态表：每页 `on.back` 必填；有 `confirm` 触发的连线时 `on.confirm` 必填；有子页（本页 push 出去的连线）时 `return_from_child` 必填 |
 | S06 | error | 有接口的页面必须写 `states.loading` 和 `states.error`；其中 swiftui 页还要写 `states.empty`（form 页的空态可写「n/a: 说明」） |
 | S07 | error | 每条 message 的 `component` 在枚举内、`text` 非空（可写「按清单 T26 原文」） |
@@ -180,6 +182,8 @@ decisions:                           # 偏离文档 / 清单、口径变更的�
 | S16 | error | 接口文档入参表里「必填 = 是」的参数，必须出现在该接口的 `params` 里（写清值从哪来） |
 | S17 | error / warn | 工程里已有的页面（`existing`）：`file` / `class` / `change` 缺失、`change` 不是 none / modify → error；`change: modify` 但 `note` 为空 → error；repo 可读时 `file` 不存在 → error，文件里找不到类 → warn（.swift 找 `class` / `struct <class>`；.h / .m 找 `@interface <class> :`，分类和类扩展不算）；`change: none` 的已有页面有出线到新页面 → warn（从已有页面跳到新页面要改它的代码，改为「要改」或删掉连线）；入线（跳到它）正常 |
 | S18 | error / warn | 展示页（`variant_of`）：指向的页面不存在 / 指向自己 / 指向的也是展示页（不允许多层）→ error；`when` 为空 → error；写了不允许的字段（kind、apis、on 等）→ warn「展示页的 X 以主页面为准，这里写了不生效」；展示页的 `draft` 按普通页规则检查（S01）。主页面是 existing 页也允许 |
+| S19 | error（design 门降为 warn） | 接口待文档：页面里有 `pending` 接口、或页面有接口而 `module.sources.api_doc` 没配 / 文件不存在 → code / accept 门 error，design 门 warn「接口待文档，留到 code 门」；待文档接口的分支字段只写了字段名没写 `values` 也是 S19 |
+| S20 | error / warn / info | 接口文档换版（内容 sha256 与 `api_doc.lock.json` 不同）：本包引用的接口消失或改路径 → error；新增必填入参、跳转字段取值增减、返回字段增减 → warn；另有一条 info。不受三道门影响，见「接口文档换版」 |
 
 ### 三道门
 `--gate design|code|accept`，默认 accept（全部）。门之外的规则不报 error，降为 info「留到 <门>」。
@@ -187,10 +191,39 @@ decisions:                           # 偏离文档 / 清单、口径变更的�
 | 门 | 用途 | 计 error 的规则 |
 |---|---|---|
 | design | 建模块文件 + 开始设计 | S01、S02、S03、S04、S13、S17、S18（S12 `blocks: all` 照旧升为 error） |
-| code | 开始写代码 | design 的全部 + S05、S06、S07、S09、S14、S16 |
+| code | 开始写代码 | design 的全部 + S05、S06、S07、S09、S14、S16、S19（design 门报 warn） |
 | accept | 最终验收前 | code 的全部 + S08 |
 
-warn 级规则（S10、S11、S12、S15）各门都照常报 warn。`title` 缺省 = 模块名（不再报 S01）。
+warn 级规则（S10、S11、S12、S15）各门都照常报 warn。`title` 缺省 = 模块名（不再报 S01）。S19 在 code 门之前是 warn（不是 info）。S20 不在任何门里，按自身级别报。
+
+### 接口待文档（`pending`）
+新模块开工时接口文档常常还没有。页面的 `apis` 里可以先写一条待定接口，`module.sources.api_doc` 也可以不写：
+
+```yaml
+apis:
+  - pending: 保存便签（文档还没给）     # 一句用途
+    when: 点确定
+    branches: [{ field: page, values: [W39, AK39] }]   # 可选：文档没到时手填跳转字段的取值
+```
+
+- 判定：`pending` 是非空字符串，且没有 `ref` / `endpoint` → 待文档接口。`pending` 和 `ref` / `endpoint` 同时写 → 按正常接口处理，S03 报 warn「pending 可以删掉」。既没 `ref` / `endpoint` 也没 `pending` → S03 error。
+- design 门：待文档接口、没配 `api_doc`、`api_doc` 文件不存在，都是 S19 **warn**（「接口待文档，留到 code 门」），不挡建文件和出设计。
+- code / accept 门：仍有待文档接口，或接口文档没配 / 不存在 → S19 **error**。
+- S15 / S16 跳过待文档接口（和文档缺席时的所有接口）。
+- S04：待文档接口、或文档缺席时的接口，`branches` 里写了 `values` 就照常做覆盖检查（漏连线报 error）；只写字段名没写 `values` → S19（design 门 warn）。文档到了以后，手填的 `values` 仍优先用于覆盖检查，另外和文档列出的取值比对：文档有而手填没有、或手填有而文档没有 → S04 warn。
+- 文档到了：把 `api_doc` 设为文档路径，把每条 `pending` 换成 `ref` / `endpoint`（补 `params` / `uses`），重跑 `--gate code` 到 0 error。
+
+### 接口文档换版（`api_doc.lock.json`）
+接口文档会改好几版。包目录下的 `api_doc.lock.json` 记录「已确认的那一版」：路径、内容 sha256、当时解析出的全部接口。由程序维护，别手改。
+
+- 谁写：检查时发现文档读得到、但还没有锁 → 自动写（第一次见到文档 = 基线，不出对比）；`check --accept-api-doc`（或画布「更换接口文档」确认）→ 覆盖写，并重新检查。有锁且文档变了时**不**自动覆盖。
+- 换版检测：只看内容 sha256 是否和锁不同（只是挪了文件、内容没变不算）。换版后对比新旧两版，只看**本包引用的接口**（页面 `apis` 里非 pending 的条目 + flows 的 `exit.api`），每条注明影响哪几页，规则号 S20：
+  - 接口消失或改了路径 → error；
+  - 新增必填入参 → warn（code 门由 S16 报 error）；
+  - 跳转字段（`branches` 声明的 + 自动识别的）取值有增减 → warn（S04 已按新版重新核对）；
+  - 返回字段有增减 → warn。
+  另有一条 info「接口文档已换版（旧 → 新）」。S20 不受三道门影响，按自身级别报。
+- `report.md` 顶部写当前接口文档的路径和 sha256 前 12 位；有换版未确认时再加一行「⚠ 接口文档已换版，未确认」。
 
 ### 接口文档解析（通用）
 各模块文档写法不统一（`### 13.` + `- 接口：`、`- /x.do`、`# 1、标题` + `- /x.do`、`接口链接：/x.do`……）。解析只依赖：文中出现的 `/a/b.do` 路径 = 一个接口；就近标题 = 名称（标题里的编号 = ref）；就近的请求方式、入参表（含「必选 / 必填」列）、返回字段表尽力读。读不到的项记为「文档未给出」：S03 不报 error（只核对接口存在），S15 / S16 对该接口不检查，报告里列一条 info。

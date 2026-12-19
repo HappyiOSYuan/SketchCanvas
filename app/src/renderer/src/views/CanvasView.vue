@@ -9,6 +9,7 @@ import { MarkerType, VueFlow, useVueFlow } from '@vue-flow/core';
 import type { Edge, Node } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import type { PackageData } from '../../../shared/api';
+import ApiDocDiffModal from '../components/ApiDocDiffModal.vue';
 import ConfirmModal from '../components/ConfirmModal.vue';
 import ConflictModal from '../components/ConflictModal.vue';
 import DialogApis from '../components/DialogApis.vue';
@@ -33,6 +34,7 @@ import { PAGE_H, PAGE_W, buildEdges, buildGraph, flowBoxes, pageHeights, rectsOv
 import type { EdgeData } from '../lib/graph';
 import { bitmapFrom, cropPng, decodeSheet, fileToPng } from '../lib/image';
 import { inpaint, splitSheet } from '../lib/splitSheet';
+import { pendingBadge } from '../lib/apiPending';
 import { openPdfImport } from '../lib/pdfImport';
 import type { SheetBox } from '../lib/splitSheet';
 import { inTrunkSpecs } from '../lib/kickoff';
@@ -831,6 +833,8 @@ const overviews = computed(() => (Array.isArray(store.spec.module?.overviews) ? 
 const overviewSrcs = computed(() => overviews.value.map((r) => `sa-draft://pkg/${r.split('/').map(encodeURIComponent).join('/')}`));
 
 const outsideTrunk = ref(false);
+/** 顶栏「N 个接口待文档」：从内存里的 spec 算（含未保存修改） */
+const pendingInfo = computed(() => pendingBadge(store.spec));
 async function refreshTrunkFlag() {
   const home = await window.sa.homeDir();
   outsideTrunk.value = !inTrunkSpecs(props.pkg.dir, store.spec.module?.repo ?? '', home);
@@ -896,6 +900,7 @@ async function doSave() { if (await save()) flash('已保存'); }
       :read-only="pkg.readOnly"
       :copied="store.ui.kickoffCopied"
       :outside-trunk="outsideTrunk"
+      :pending="pendingInfo"
       @toggle-panel="store.ui.todoOpen = !store.ui.todoOpen"
       @save="doSave"
       @recheck="recheck"
@@ -942,6 +947,7 @@ async function doSave() { if (await save()) flash('已保存'); }
     <Transition :css="false" v-bind="viewerGrow">
       <ImageViewer v-if="overviewOpen && overviewSrcs.length" :srcs="overviewSrcs" title="总览图" @close="overviewOpen = false" />
     </Transition>
+    <ApiDocDiffModal />
     <ConfirmModal />
     <ConflictModal />
     <Toast />

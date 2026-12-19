@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseDocument } from 'yaml';
-import { buildCheckContext, checkSpec, checkSpecFileGates, GATES } from '../../../spec-core/src/index';
+import { buildCheckContext, checkSpec, checkSpecFileGates, diffApiDocs, GATES, readApiDocLock, writeApiDocLock } from '../../../spec-core/src/index';
 import { expandHome, resolveSource } from '../../../spec-core/src/load';
 import { parseApiDoc } from '../../../spec-core/src/apidoc';
+import type { ApiDoc } from '../../../spec-core/src/apidoc';
 import { filterSections, parseTests } from '../../../spec-core/src/tests';
-import type { ApiDocResult, GateChecks, OpenResult, PackageData, ParseErrorInfo, Spec, TestsResult, TextCheck } from '../shared/api';
+import type { ApiDocDiff, ApiDocResult, GateChecks, OpenResult, PackageData, ParseErrorInfo, Spec, TestsResult, TextCheck } from '../shared/api';
 import { readCanvas } from './canvas';
 
 const REASONS: Record<string, string> = {
@@ -114,4 +115,58 @@ export function loadTests(dirIn: string, repo: string, tests: string, sections: 
   } catch {
     return { state: 'missing', path: p, items: [] };
   }
+}
+
+/** 读接口文档原文 + 解析；读不到 / 解析失败返回 null。 */
+function readApiDocFile(dirIn: string, repo: string, source: string): { path: string; text?: string; doc?: ApiDoc } {
+  const dir = resolve(expandHome(dirIn));
+  const p = resolveSource(source, dir, repo || undefined);
+  if (!source.trim() || !existsSync(p)) return { path: p };
+  try {
+    const text = readFileSync(p, 'utf8');
+    return { path: p, text, doc: parseApiDoc(text) };
+  } catch {
+    return { path: p };
+  }
+}
+
+/**
+ * 换接口文档前先对比：新版和「旧版」的差别（只算本包引用的接口，受影响页面按 specText 算，含未保存修改）。
+ * 旧版 = api_doc.lock.json 记的那一版；没有锁就用 spec 当前 api_doc 指向且读得到的文件；都没有 = 第一次配文档，不用对比。
+ */
+export function apiDocDiff(dirIn: string, repo: string, specText: string, newSource: string): ApiDocDiff {
+  const dir = resolve(expandHome(dirIn));
+  const now = readApiDocFile(dir, repo, newSource);
+  if (!now.doc) return { state: 'missing', newPath: now.path, baseline: 'none', changes: [] };
+  const parsed = parseDocument(specText);
+  const js = parsed.errors.length ? {} : (parsed.toJS() as unknown);
+  const raw = isObj(js) ? js : {};
+  const lock = readApiDocLock(dir);
+  if (lock) {
+    return { state: 'ok', newPath: now.path, oldSource: lock.source, baseline: 'lock', changes: diffApiDocs({ entries: lock.entries }, now.doc, raw) };
+  }
+  const mod = isObj(raw.module) ? raw.module : {};
+  const src = isObj(mod.sources) ? mod.sources : {};
+  const cur = typeof src.api_doc === 'string' ? src.api_doc : '';
+  const oldRead = cur ? readApiDocFile(dir, repo, cur) : undefined;
+  if (oldRead?.doc) {
+    return { state: 'ok', newPath: now.path, oldSource: cur, baseline: 'current', changes: diffApiDocs(oldRead.doc, now.doc, raw) };
+  }
+  return { state: 'ok', newPath: now.path, baseline: 'none', changes: [] };
+}
+
+/** 记下 source 指向的这一版为基线（api_doc.lock.json）；读不到返回 false。 */
+export function apiDocAccept(dirIn: string, repo: string, source: string): boolean {
+  const dir = resolve(expandHome(dirIn));
+  const r = readApiDocFile(dir, repo, source);
+  if (r.text === undefined) return false;
+  writeApiDocLock(dir, source, r.path, r.text);
+  return true;
+}
+
+/** 包里还没有锁、而文档读得到：写一次基线（只用画布的人换版时才有得比）。已有锁不动。 */
+export function ensureApiDocLock(dirIn: string, repo: string, source: string): boolean {
+  const dir = resolve(expandHome(dirIn));
+  if (!source.trim() || readApiDocLock(dir)) return false;
+  return apiDocAccept(dir, repo, source);
 }

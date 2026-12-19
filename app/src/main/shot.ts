@@ -85,6 +85,7 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
   const w20 = build20(bundles, example);
   const w21 = build21(bundles, example);
   const w22 = build22(bundles, example);
+  const w24 = build24(bundles, example);
   const openSplit = `return await window.__sa.openSplit('${sheetBase64(example)}')`;
 
   const shots: Shot[] = [
@@ -163,6 +164,11 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
     { file: 'app-shot-20c-deal-end.png', w: 1440, h: 900, open: w20, query: { motion: '1' }, steps: ['await new Promise((r) => setTimeout(r, 2200)); const cards = [...document.querySelectorAll(".vue-flow__node-page")].map((n) => n.getBoundingClientRect()); const bad = [...document.querySelectorAll(".vue-flow__edge-path")].filter((p) => { const r = p.getBoundingClientRect(); return !cards.some((c) => r.left < c.right + 16 && c.left < r.right + 16 && r.top < c.bottom + 16 && c.top < r.bottom + 16); }).length; const overlap = cards.filter((a, i) => cards.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)).length; return `deal anims: ${document.getAnimations().filter((a) => a.effect?.getTiming().duration > 500).length}; edges misplaced: ${bad}; overlapping cards: ${overlap}`'] },
     { file: 'app-shot-21-link-colors.png', w: 1440, h: 900, open: w21, steps: ['await window.__sa.fit(); return \'ok\''] },
     { file: 'app-shot-22-pop-infer.png', w: 1440, h: 900, open: w22, steps: ['await window.__sa.fit(); return \'ok\''] },
+    {
+      // 24：NoteList 多一个待文档接口（顶栏徽标 + 待文档卡）
+      file: 'app-shot-24-pending-api.png', w: 1440, h: 900, open: w24,
+      steps: [`window.__sa.openSheet('NoteList', 'api'); await new Promise((r) => setTimeout(r, 700)); const c = document.querySelector('[data-pending="1"]'); c?.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); return (document.querySelector('[data-test="pending-badge"]')?.textContent ?? 'no badge') + ' / ' + (c ? 'card' : 'no card')`],
+    },
     { file: 'app-shot-13c-attachments.png', w: 1440, h: 900, open: w13c, steps: [openSplit, 'await window.__sa.confirmSplit()', 'return `浮卡：${window.__sa.openFirstAttached()}`'] },
   ];
 
@@ -351,6 +357,16 @@ function build20(bundles: string, example: string): string {
   for (let i = 1; i <= 9; i++) doc.addIn(['screens'], doc.createNode({ id: `Extra${i}`, draft: `drafts/${drafts[i % 3]}.png` }));
   doc.addIn(['links'], doc.createNode({ from: 'NoteList', trigger: '点击更多', action: 'push', to: 'Extra1' }));
   doc.addIn(['links'], doc.createNode({ from: 'Extra1', trigger: '点击', action: 'push', to: 'Extra2' }));
+  writeFileSync(join(dst, 'spec.yaml'), String(doc));
+  return dst;
+}
+
+/** 24：NoteList 加一个待文档接口（提交便签，文档还没给）。 */
+function build24(bundles: string, example: string): string {
+  const dst = join(bundles, 'demo-24');
+  cpSync(example, dst, { recursive: true });
+  const doc = parseDocument(readFileSync(join(dst, 'spec.yaml'), 'utf8'));
+  doc.addIn(['screens', 0, 'apis'], doc.createNode({ pending: '提交便签（文档还没给）', when: '点确定', branches: [{ field: 'status', values: ['ok', 'full'] }] }));
   writeFileSync(join(dst, 'spec.yaml'), String(doc));
   return dst;
 }

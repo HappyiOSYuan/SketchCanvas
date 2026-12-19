@@ -188,7 +188,7 @@ test('文件读不到：报 error，其余照跑', () => {
   const b = base();
   delete b.screens[1].apis;
   const fs = checkSpec(b, { apiDoc: null, apiDocPath: '/x/api.md', tests: null, testsPath: '/x/t.md' });
-  assert.ok(fs.some((f) => f.id === 'S03' && /源文件不存在：\/x\/api\.md/.test(f.message)));
+  assert.ok(fs.some((f) => f.id === 'S19' && /接口文档不存在：\/x\/api\.md/.test(f.message)));
   assert.ok(fs.some((f) => f.id === 'S08' && /源文件不存在/.test(f.message)));
   assert.ok(has(fs, 'S02', 'error'));
 });

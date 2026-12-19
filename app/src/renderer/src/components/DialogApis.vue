@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { apiUsage } from '../lib/apiList';
-import { tildePath } from '../lib/kickoff';
 import { testRows } from '../lib/testMount';
 import type { MountState, TestRow } from '../lib/testMount';
 import {
-  appendField, appendPath, editPath, editPathText, loadApiDoc, loadTests, recheck, removePathAt, screenIds, store,
+  apiDocStale, appendField, appendPath, chooseApiDoc, editPath, editPathText, loadApiDoc, loadTests, openSheet, proposeApiDoc, recheck, removePathAt, requestReveal, screenIds, store,
 } from '../store';
+import { tildePath } from '../lib/kickoff';
+import { pendingApis } from '../lib/apiPending';
 import Icon from './Icon.vue';
 
 type Seg = 'todo' | 'suggested' | 'unmounted' | 'all';
@@ -42,11 +43,20 @@ const skips = computed<SkipRow[]>(() => {
 });
 
 async function chooseDoc(kind: 'api_doc' | 'tests') {
-  const p = await window.sa.chooseFile(kind === 'api_doc' ? '选择接口文档（.md）' : '选择测试清单（.md）', ['md', 'markdown', 'txt']);
+  if (kind === 'api_doc') { await chooseApiDoc(); return; } // 先对比再换，见 store.chooseApiDoc
+  const p = await window.sa.chooseFile('选择测试清单（.md）', ['md', 'markdown', 'txt']);
   if (!p) return;
   const home = await window.sa.homeDir();
-  editPath(kind === 'api_doc' ? '换接口文档' : '换测试清单', ['module', 'sources', kind], tildePath(p, home));
-  if (kind === 'api_doc') await loadApiDoc(); else await loadTests();
+  editPath('换测试清单', ['module', 'sources', 'tests'], tildePath(p, home));
+  await loadTests();
+}
+/** 原地改了内容（路径没变）：查看变化并确认这一版 */
+function viewChanges() { if (sources.value.api_doc) void proposeApiDoc(sources.value.api_doc, 'confirm'); }
+const pendings = computed(() => pendingApis(store.spec));
+function gotoPending(id: string) {
+  store.ui.dialog = null;
+  openSheet(id, 'api');
+  requestReveal([id]);
 }
 async function reparse() {
   await Promise.all([loadApiDoc(), loadTests()]);
@@ -90,6 +100,8 @@ const stateLabel: Record<MountState, string> = { mounted: '已挂', skipped: '�
         <div class="src-box">
           <span class="lt"><Icon name="file-text" /><b>接口文档</b><span class="mono pth" :title="store.apiDocPath || sources.api_doc">{{ sources.api_doc || '还没选' }}</span></span>
           <span v-if="store.apiDocState === 'missing'" class="tag err">文件读不到</span>
+          <span v-if="apiDocStale" class="tag warn" data-test="apidoc-stale">已换版，未确认</span>
+          <button v-if="apiDocStale" class="btn sm" data-test="apidoc-view" @click="viewChanges">查看变化</button>
           <button class="btn sm" @click="chooseDoc('api_doc')">{{ sources.api_doc ? '更换' : '选择' }}</button>
         </div>
         <div class="src-box">
@@ -104,6 +116,10 @@ const stateLabel: Record<MountState, string> = { mounted: '已挂', skipped: '�
           <div class="bw-cap"><span>接口文档条目（{{ usage.length }} 条 · {{ usedCount }} 条已引用）</span><span class="src-tag">文档识别</span></div>
           <div v-if="!store.apiDoc" class="bw-empty">{{ store.apiDocState === 'missing' ? '接口文档读不到，换一个文件' : '还没选接口文档' }}</div>
           <div class="bw-scroll">
+            <div v-if="pendings.length" class="ap-card pend" data-test="pending-list">
+              <div class="ap-top"><span class="tag pend">接口待文档</span><b>{{ pendings.length }} 个</b><span class="sp" /><span class="lt">文档到了以后在页面里「换成文档里的接口」</span></div>
+              <div v-for="(p, i) in pendings" :key="i" class="ap-pages"><button class="tag mono ad-pg" @click="gotoPending(p.screen)">{{ p.screen }}</button><span class="ap-title">{{ p.purpose }}</span></div>
+            </div>
             <div v-for="u in usage" :key="u.entry.endpoint + u.entry.ref" class="ap-card" :class="{ unused: !u.pages.length }">
               <div class="ap-top">
                 <span class="tag mono">{{ u.entry.ref ? `#${u.entry.ref}` : '无编号' }}</span>

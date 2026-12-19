@@ -1,6 +1,7 @@
 import { findEntry } from '../../../../../spec-core/src/apidoc';
 import type { ApiDoc, ApiEntry } from '../../../../../spec-core/src/apidoc';
-import type { Spec } from '../../../shared/api';
+import { isPendingApi } from '../../../../../spec-core/src/types';
+import type { ApiRef, Spec } from '../../../shared/api';
 
 export interface ApiUsage { entry: ApiEntry; pages: string[] }
 
@@ -14,7 +15,7 @@ export function apiUsage(doc: ApiDoc | null, spec: Spec): ApiUsage[] {
   for (const s of screens) {
     if (!Array.isArray(s.apis)) continue;
     for (const a of s.apis) {
-      if (!isObj(a)) continue;
+      if (!isObj(a) || isPendingApi(a as ApiRef)) continue; // 待文档接口不对应文档条目
       const hit = findEntry(doc, a.ref as string | number | undefined, a.endpoint as string | undefined).entry;
       const u = hit ? out.find((x) => x.entry === hit) : undefined;
       if (u && !u.pages.includes(s.id)) u.pages.push(s.id);

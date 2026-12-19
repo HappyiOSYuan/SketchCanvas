@@ -5,6 +5,7 @@ import { checkSpec } from '../../spec-core/src/index';
 import { parse } from 'yaml';
 import { bareMessage, findingTitle, plainMessage } from '../src/renderer/src/lib/findings';
 
+const f2 = (id: string, message: string, screen?: string) => ({ id, level: 'error' as const, message, ...(screen ? { screen } : {}) });
 const f = (id: string, message: string, screen?: string) => ({ id, level: 'error' as const, message, ...(screen ? { screen } : {}) });
 
 describe('检查消息改写成大白话', () => {
@@ -87,5 +88,34 @@ describe('检查消息改写成大白话', () => {
       expect(t, e.message).not.toBe(bareMessage(e));
       expect(t).not.toMatch(/apis|branches|ignore|deviation/);
     }
+  });
+});
+
+describe('接口待文档（S19）/ 换版（S20）/ S04 手填核对', () => {
+  it('S19：待文档接口（design 门前缀「接口待文档，留到 code 门：」要能去掉）', () => {
+    const f = { id: 'S19', level: 'warn' as const, screen: 'A', message: '接口待文档，留到 code 门：A：接口待文档：保存便签（文档还没给）（点确定）' };
+    expect(bareMessage(f)).toBe('接口待文档：保存便签（文档还没给）（点确定）');
+    expect(plainMessage(f)).toBe('接口待文档：保存便签（文档还没给）（AI 会先做界面，文档到了再接请求）');
+    expect(plainMessage(f2('S19', 'A：接口待文档：查库存（未写 when）', 'A'))).toBe('接口待文档：查库存（AI 会先做界面，文档到了再接请求）');
+  });
+  it('S19：没配文档 / 文件不存在 / 分支字段没手填取值', () => {
+    expect(plainMessage(f2('S19', '接口待文档，留到 code 门：没有配置 module.sources.api_doc，接口待文档'))).toBe('还没有接口文档：可以先标「接口待文档」，写代码前要补上');
+    expect(plainMessage(f2('S19', '没有配置 module.sources.api_doc，接口待文档'))).toBe('还没有接口文档：可以先标「接口待文档」，写代码前要补上');
+    expect(plainMessage(f2('S19', '接口文档不存在：~/docs/api.md'))).toBe('接口文档找不到：~/docs/api.md（在「更多 › 接口与清单」里换一个）');
+    expect(plainMessage(f2('S19', 'A：待文档「提交」 的 page 是分支字段，文档没到，请在 branches 写 values，或等文档', 'A'))).toBe('待文档「提交」 的「page」决定跳转，但文档还没到：手填它的取值，或等文档');
+  });
+  it('S20：四类变化各一句 + info 那条', () => {
+    expect(plainMessage(f2('S20', '接口文档换版：gone.do 已从新版消失（影响：A、B）'))).toBe('接口 gone.do 新版文档里没有了（影响：A、B）：换一个接口，或向后端确认');
+    expect(plainMessage(f2('S20', '接口文档换版：oldName.do 改了路径 oldName.do → newName.do（影响：B）', 'B'))).toBe('接口 oldName.do 改了路径，新版是 newName.do（影响：B）：把引用改成新路径');
+    expect(plainMessage(f2('S20', '接口文档换版：judge.do 新增必填入参 orgId（影响：A、B；code 门 S16 会要求写进 params）'))).toBe('接口 judge.do 新增必填入参 orgId（影响：A、B）：写进 params，说明值从哪来');
+    expect(plainMessage(f2('S20', '接口文档换版：judge.do page 取值 +BF3 −AK39（影响：A、B；S04 已按新版重新核对）'))).toBe('接口 judge.do 的「page」取值有变化：+BF3 −AK39（影响：A、B）：对照新取值补连线或忽略');
+    expect(plainMessage(f2('S20', '接口文档换版：judge.do 返回字段 +foo −extra（影响：A、B）'))).toBe('接口 judge.do 返回字段有变化：+foo −extra（影响：A、B）：看看用到的字段还在不在');
+    expect(plainMessage(f2('S20', '接口文档已换版（old.md → new.md）：确认改完后运行 check --accept-api-doc 记下这一版'))).toBe('接口文档换了版本，在「接口与清单」里查看变化并确认');
+  });
+  it('S04 warn：手填取值和文档不一致；S03 warn：pending 可以删', () => {
+    expect(plainMessage(f2('S04', 'A：ref 3 的 page 文档列出 BF3、W39，手填 values 里没有：确认后补连线或写进 ignore', 'A'))).toBe('ref 3 的「page」文档列出了 BF3、W39，你手填的取值里没有：确认后补连线，或标为忽略');
+    expect(plainMessage(f2('S04', 'A：ref 3 的 page 手填的 Z9 文档里没有', 'A'))).toBe('ref 3 的「page」你手填的 Z9 文档里没有：核对一下是不是写错了');
+    expect(plainMessage(f2('S03', 'A：judge.do 已有 ref / endpoint，pending 可以删掉', 'A'))).toBe('judge.do 已经选了文档里的接口，「接口待文档」那行可以删掉');
+    expect(plainMessage(f2('S03', 'A：apis 里有条目既没写 ref 也没写 endpoint（或写 pending: 用途）', 'A'))).toBe('有一个接口没选清楚，删掉后重新选');
   });
 });

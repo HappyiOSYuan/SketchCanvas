@@ -66,6 +66,24 @@ export interface ApiDocResult {
   doc: ApiDoc | null;
 }
 
+/** 与 spec-core 的 ApiDocChange 同形（渲染端不能引 spec-core/src/apidiff，它用了 node:fs） */
+export interface ApiDocChange {
+  kind: 'removed' | 'moved' | 'param_required_added' | 'branch_values_changed' | 'fields_changed';
+  endpoint: string;
+  newEndpoint?: string;
+  detail: string;
+  screens: string[];
+}
+
+/** 换接口文档前的对比结果：baseline 说明「旧版」从哪来（lock = 锁文件；current = spec 当前指向的文件；none = 第一次配，不用对比） */
+export interface ApiDocDiff {
+  state: 'ok' | 'missing';
+  newPath: string;
+  oldSource?: string;
+  baseline: 'lock' | 'current' | 'none';
+  changes: ApiDocChange[];
+}
+
 export interface TestsResult {
   /** none = 没配置；missing = 配了但文件读不到；ok = 已解析（已按 tests_sections 过滤） */
   state: 'none' | 'missing' | 'ok';
@@ -124,6 +142,10 @@ export interface SaApi {
   /** 对内存里的 spec 文本跑三道门检查，并核对各页面草稿图文件是否还在 */
   checkText(dir: string, text: string): Promise<TextCheck | null>;
   loadApiDoc(dir: string, repo: string, apiDoc: string): Promise<ApiDocResult>;
+  /** 换版前对比：新文件 newSource 相对旧版的变化（受影响页面按 specText 算，含未保存修改） */
+  apiDocDiff(dir: string, repo: string, specText: string, newSource: string): Promise<ApiDocDiff>;
+  /** 确认这一版：写 api_doc.lock.json（立即写，不等保存）；截图模式不写 */
+  apiDocAccept(dir: string, repo: string, source: string): Promise<boolean>;
   loadTests(dir: string, repo: string, tests: string, sections: string[]): Promise<TestsResult>;
   writeClipboard(text: string): Promise<boolean>;
   /** 保存失败时另存一份副本（整包复制 + 写入内存里的 spec） */

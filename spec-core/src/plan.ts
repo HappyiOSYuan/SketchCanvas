@@ -7,7 +7,7 @@ import { expandIds } from './tests.js';
 import type { TestItem } from './tests.js';
 import type { TestSuggestion } from './suggest.js';
 import type { ApiRef, BranchDecl, Finding, Flow, Link, Message, Screen, Spec } from './types.js';
-import { kindLabel } from './types.js';
+import { isPendingApi, kindLabel } from './types.js';
 
 export interface PlanContext {
   apiDoc?: ApiDoc | null;
@@ -224,6 +224,12 @@ function screenMd(spec: Spec, s: Screen, ctx: PlanContext): string {
   if (as.length === 0) out.push('无接口', '');
   const outLinks = arr<Link>(spec.links).filter((l) => l.from === s.id);
   for (const a of as) {
+    if (isPendingApi(a)) {
+      out.push(`### 待文档：${a.pending}`, '', `待文档：${a.pending}（${dash(a.when)}）——骨架和界面先做，Interactor 里的请求等文档到了再写`, '');
+      const pb = arr<string | BranchDecl>(a.branches).map((b) => (typeof b === 'string' ? b : `${b?.field}${b?.values?.length ? `（手填取值：${b.values.map((v) => String(v)).join('、')}）` : ''}`));
+      if (pb.length) out.push(`- 分支字段：${pb.join('；')}`, '');
+      continue;
+    }
     const lk = ctx.apiDoc ? findEntry(ctx.apiDoc, a.ref, a.endpoint) : { entry: undefined };
     const entry = lk.entry;
     out.push(`### ${a.endpoint ?? entry?.endpointName ?? '（未写 endpoint）'}（ref ${a.ref ?? '未写'}）`, '');
@@ -354,6 +360,11 @@ export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
   const ovs = arr<string>(m.overviews).map((a) => resolve(ctx.specDir ?? '.', a));
   if (ovs.length) p.push(`- 总览图：${ovs.join('、')}（只作参考，以 spec 为准）`);
   p.push('');
+
+  const pendings = spec.screens.filter((s) => !isVariantScreen(s)).flatMap((s) => apis(s).filter(isPendingApi).map((a) => `- ${s.id}：${a.pending}（${dash(a.when)}）`));
+  if (pendings.length) {
+    p.push('## 接口待文档', '', '这些页面先做骨架和界面，Interactor 里的请求等文档到了再写：', '', ...pendings, '');
+  }
 
   p.push('## 2. 骨架命令', '');
   const repoAbs = expandHome(m.repo);
