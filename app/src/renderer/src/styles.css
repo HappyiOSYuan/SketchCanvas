@@ -860,3 +860,32 @@ select.input.mini { width: 112px; flex: none; }
 /* 截图模式（?shot=1）：关掉全部动效，保证截图拍到的是动效终态 */
 html.no-motion *, html.no-motion *::before, html.no-motion *::after { animation: none !important; transition: none !important; }
 .sc-thumb.none.blank { border-style: solid; border-color: var(--border-subtle); }
+
+/* ---------- 接口待文档 / 更换接口文档 ---------- */
+.badge.pend { color: var(--text-secondary); background: var(--bg-subtle); border-color: var(--border-base); }
+button.badge.pend { cursor: pointer; -webkit-app-region: no-drag; transition: background-color var(--motion-instant) var(--ease-std); }
+button.badge.pend:hover { background: var(--accent-bg); color: var(--text-primary); }
+.tag.warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+.tag.pend { color: var(--text-secondary); background: var(--bg-subtle); }
+.modal.confirm.apidiff { width: 520px; }
+.apidiff .cf-body { max-height: 56vh; overflow: auto; }
+.apidiff .ad-lead { color: var(--text-tertiary); }
+.ad-group { margin: 8px 0 0; padding: 6px 8px; border: 1px solid var(--border-base); border-radius: 8px; }
+.ad-group.err { background: var(--err-bg); border-color: var(--err-border); }
+.ad-group.warn { background: var(--warn-bg); border-color: var(--warn-border); }
+.ad-group h4 { margin: 0 0 4px; display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.ad-group.err h4 { color: var(--err); }
+.ad-group.warn h4 { color: var(--warn); }
+.ad-n { font-weight: 500; font-size: 11px; opacity: 0.8; }
+.ad-item { padding: 3px 0; font-size: 11.5px; line-height: 1.5; color: var(--text-primary); }
+.ad-who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; }
+.ad-pg { cursor: pointer; }
+.ad-pg:hover { background: var(--accent-bg); }
+.pk-pend { margin: 0 12px 8px; display: flex; align-items: center; gap: 8px; }
+.pk-pend .input { flex: 1; min-width: 0; }
+.pk-none .pk-pend { margin: 0; width: 100%; max-width: 420px; justify-content: center; }
+.api-card.pending { border-style: dashed; }
+.pend-edit { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.pend-edit label { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 8px; font-size: 11px; color: var(--text-secondary); }
+.src-box .tag.warn { flex: none; }
+.pk-hint { margin: 0; font-size: 11.5px; color: var(--text-tertiary); }

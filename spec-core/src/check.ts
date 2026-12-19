@@ -8,13 +8,21 @@ import { expandHome, extractTypeNames, findClasses, loadSpecFile, resolveSource,
 import {
   ACTIONS, COMPONENTS, EXISTING_CHANGES, KINDS, ON_VALUES, PRESENT_STYLES,
 } from './types.js';
-import { GATES, RULE_GATE } from './types.js';
+import { GATES, RULE_GATE, WARN_BEFORE_GATE, hasRefOrEndpoint, isPendingApi } from './types.js';
+import { apiDocChangeFindings, diffApiDocs, readApiDocLock, sha256 } from './apidiff.js';
+import type { ApiDocLock } from './apidiff.js';
 import type { ApiRef, BranchDecl, Finding, Gate, Level, Link, Screen, Spec } from './types.js';
 
 export interface CheckContext {
   /** undefined = 未配置；null = 文件读不到 */
   apiDoc?: ApiDoc | null;
   apiDocPath?: string;
+  /** 当前接口文档内容的 sha256（读到文件时） */
+  apiDocSha?: string;
+  /** spec 里 module.sources.api_doc 的原文 */
+  apiDocSource?: string;
+  /** 包目录下 api_doc.lock.json 的内容（没有 / 坏了 = undefined） */
+  apiDocLock?: ApiDocLock;
   tests?: TestItem[] | null;
   testsPath?: string;
   /** 类名 -> 是否找到；undefined = 超时未决 */
@@ -53,6 +61,7 @@ export function applyGate(findings: Finding[], gate: Gate): Finding[] {
     if (f.id === 'S12') return f;
     const own = RULE_GATE[f.id];
     if (!own || GATES.indexOf(own) <= at) return f;
+    if (WARN_BEFORE_GATE.has(f.id)) return { ...f, level: 'warn' as Level, message: `接口待文档，留到 ${own} 门：${f.message}` };
     return { ...f, level: 'info' as Level, message: `留到 ${own} 门：${f.message}` };
   });
 }
@@ -171,16 +180,8 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
   // ---- S02 / S03 / S15 / S16 接口
   const doc = ctx.apiDoc;
   const flowText = JSON.stringify(flows.map((f) => ({ s: f.state, i: f.interrupts, e: f.exit })));
-  let missingDocReported = false;
   const lookupApi = (screen: string, a: ApiRef): ApiEntry | undefined => {
-    if (doc === undefined) {
-      if (!missingDocReported) { add('S03', 'error', '没有配置 module.sources.api_doc，无法核对接口'); missingDocReported = true; }
-      return undefined;
-    }
-    if (doc === null) {
-      if (!missingDocReported) { add('S03', 'error', `源文件不存在：${ctx.apiDocPath ?? '接口文档'}`); missingDocReported = true; }
-      return undefined;
-    }
+    if (!doc) return undefined; // 文档没配 / 读不到：由 S19 模块级一条统一报
     const r = findEntry(doc, a.ref, a.endpoint);
     if (r.error) add('S03', 'error', `${screen}：${a.endpoint ?? `ref ${a.ref}`}：${r.error}`, screen);
     if (r.entry && !r.error) {
@@ -189,6 +190,7 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
     }
     return undefined;
   };
+  let anyApi = false;
 
   const linksFrom = (id: string) => links.filter((l) => l.from === id);
 
@@ -207,13 +209,19 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
       for (const [f, v] of parseWhen(l.when ?? '')) covered.add(`${f}=${v}`);
     }
     for (const a of apis) {
-      const name = a.endpoint ? endpointBase(a.endpoint) : `ref ${a.ref}`;
-      if (!a.endpoint && (a.ref === undefined)) add('S03', 'error', `${sid}：apis 里有条目既没写 ref 也没写 endpoint`, sid);
+      anyApi = true;
+      const pend = isPendingApi(a);
+      const hasRef = hasRefOrEndpoint(a);
+      const name = pend ? `待文档「${a.pending}」` : a.endpoint ? endpointBase(a.endpoint) : `ref ${a.ref}`;
+      if (pend) add('S19', 'error', `${sid}：接口待文档：${a.pending}（${a.when ?? '未写 when'}）`, sid);
+      else if (!hasRef) add('S03', 'error', `${sid}：apis 里有条目既没写 ref 也没写 endpoint（或写 pending: 用途）`, sid);
+      else if (str(a.pending)) add('S03', 'warn', `${sid}：${name} 已有 ref / endpoint，pending 可以删掉`, sid);
       for (const ig of arr<any>(a.ignore)) {
         if (!str(ig?.reason)) add('S13', 'error', `${sid}：${name} 的 ignore ${ig?.value ?? ''} 没写原因（要带原因和出处）`, sid);
       }
-      const entry = lookupApi(sid, a);
-      if (!entry) continue;
+      const entry = hasRef ? lookupApi(sid, a) : undefined;
+      // 文档存在、但接口找不到 / 条目没写 ref：S03 已报，不再往下
+      if (!entry && !pend && (!hasRef || doc)) continue;
 
       // S04：只对用户在 branches 里声明的字段做覆盖检查
       const branch = new Map<string, string[]>();
@@ -223,7 +231,19 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
         if (!f) continue;
         declared.add(f);
         const manual = isObj(b) && Array.isArray(b.values) && b.values.length ? b.values.map((v) => String(v)) : undefined;
-        if (manual) { branch.set(f, manual); continue; }
+        if (manual) {
+          branch.set(f, manual);
+          const docFd = entry?.fields.find((x) => x.name === f);
+          const docVals = docFd ? valuesOf(docFd.desc) : [];
+          if (docVals.length) {
+            const miss = docVals.filter((x) => !manual.includes(x));
+            const extra = manual.filter((x) => !docVals.includes(x));
+            if (miss.length) add('S04', 'warn', `${sid}：${name} 的 ${f} 文档列出 ${miss.join('、')}，手填 values 里没有：确认后补连线或写进 ignore`, sid);
+            if (extra.length) add('S04', 'warn', `${sid}：${name} 的 ${f} 手填的 ${extra.join('、')} 文档里没有`, sid);
+          }
+          continue;
+        }
+        if (!entry) { add('S19', 'error', `${sid}：${name} 的 ${f} 是分支字段，文档没到，请在 branches 写 values，或等文档`, sid); continue; }
         const fd = entry.fields.find((x) => x.name === f);
         if (!fd) {
           if (entry.fieldsKnown) add('S04', 'error', `${sid}：${name} 的 branches 声明了 ${f}，但文档返回表里没有这个字段（也没写 values）`, sid);
@@ -234,7 +254,7 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
         if (vals.length === 0) { add('S04', 'error', `${sid}：${name} 的 ${f} 被声明为分支字段，但文档未列出取值，请在 branches 里写 { field: ${f}, values: [...] }`, sid); continue; }
         branch.set(f, vals);
       }
-      for (const b of autoBranchFields(entry)) {
+      for (const b of entry ? autoBranchFields(entry) : []) {
         if (declared.has(b.field)) continue;
         add('S04', 'info', `${sid}：${name} 的 ${b.field} 像是决定跳转（取值 ${b.values.join('、')}），如果是，在 branches 里声明`, sid);
       }
@@ -249,6 +269,8 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
           }
         }
       }
+
+      if (!entry) continue; // 待文档 / 文档缺席：S15、S16 跳过
 
       // S15（整段返回交给别处：ignore 里有不带 field 的 "*"，不追问字段用途）
       if (ignored.some((ig) => String(ig?.value) === '*' && !ig?.field)) { /* 跳过 S15 */ } else if (!entry.fieldsKnown) {
@@ -305,6 +327,11 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
     }
 
     checkOpen(s, sid);
+  }
+
+  if (anyApi) {
+    if (doc === undefined) add('S19', 'error', '没有配置 module.sources.api_doc，接口待文档');
+    else if (doc === null) add('S19', 'error', `接口文档不存在：${ctx.apiDocPath ?? '接口文档'}`);
   }
 
   /** S12 未决问题 */
@@ -441,6 +468,13 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
     else if (!r) add('S11', 'warn', `entries：在 module.repo 下找不到 ${e.from}.swift / .m`);
   }
 
+  // ---- S20 接口文档换版
+  const lock = ctx.apiDocLock;
+  if (lock && doc && ctx.apiDocSha && lock.sha256 !== ctx.apiDocSha) {
+    out.push(...apiDocChangeFindings(diffApiDocs({ entries: lock.entries }, doc, raw)));
+    out.push({ id: 'S20', level: 'info', message: `接口文档已换版（${lock.source} → ${ctx.apiDocSource ?? ctx.apiDocPath ?? '当前文档'}）：确认改完后运行 check --accept-api-doc 记下这一版` });
+  }
+
   return out;
 }
 
@@ -466,8 +500,14 @@ export function buildCheckContext(raw: unknown, specDir: string, classMemo?: Map
     if (str(src.api_doc)) {
       const p = resolveSource(src.api_doc, specDir, repo);
       ctx.apiDocPath = p;
-      ctx.apiDoc = existsSync(p) ? parseApiDoc(readFileSync(p, 'utf8')) : null;
+      ctx.apiDocSource = src.api_doc;
+      if (existsSync(p)) {
+        const text = readFileSync(p, 'utf8');
+        ctx.apiDoc = parseApiDoc(text);
+        ctx.apiDocSha = sha256(text);
+      } else ctx.apiDoc = null;
     }
+    ctx.apiDocLock = readApiDocLock(specDir);
     if (str(src.tests)) {
       const p = resolveSource(src.tests, specDir, repo);
       ctx.testsPath = p;

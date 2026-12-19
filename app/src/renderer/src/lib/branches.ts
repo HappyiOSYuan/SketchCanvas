@@ -1,5 +1,6 @@
 import { autoBranchFields, findEntry, parseWhen, valuesOf } from '../../../../../spec-core/src/apidoc';
 import type { ApiDoc, ApiEntry } from '../../../../../spec-core/src/apidoc';
+import { isPendingApi } from '../../../../../spec-core/src/types';
 import type { ApiRef, Link, Screen } from '../../../shared/api';
 
 type BranchItem = string | { field: string; values?: (string | number | boolean | null)[] };
@@ -36,7 +37,7 @@ export function apisOf(screen: Screen | undefined): ApiRef[] {
 }
 
 export function entryOf(doc: ApiDoc | null, api: ApiRef): ApiEntry | undefined {
-  if (!doc) return undefined;
+  if (!doc || isPendingApi(api)) return undefined; // 待文档接口没有文档条目：分支取值只能手填
   return findEntry(doc, api.ref, api.endpoint).entry;
 }
 

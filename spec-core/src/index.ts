@@ -1,6 +1,8 @@
 export { checkSpec, checkSpecFile, checkSpecFileGates, applyGate, buildCheckContext } from './check.js';
 export type { CheckContext, CheckOptions } from './check.js';
-export { GATES, RULE_GATE } from './types.js';
+export { GATES, RULE_GATE, isPendingApi } from './types.js';
+export { diffApiDocs, apiDocChangeFindings, readApiDocLock, writeApiDocLock } from './apidiff.js';
+export type { ApiDocChange, ApiDocLock } from './apidiff.js';
 export { newScreen, applyDefaults, DEFAULT_STATES } from './defaults.js';
 export type { Kind } from './defaults.js';
 export { suggestTests } from './suggest.js';

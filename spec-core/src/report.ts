@@ -9,9 +9,10 @@ export function summarize(findings: Finding[]) {
   return c;
 }
 
-export function renderReport(findings: Finding[], title = '就绪检查报告', suggestions?: TestSuggestion[]): string {
+export function renderReport(findings: Finding[], title = '就绪检查报告', suggestions?: TestSuggestion[], headerLines: string[] = []): string {
   const s = summarize(findings);
   const lines = [`# ${title}`, '', `错误 ${s.error} · 警告 ${s.warn} · 事实 ${s.info} —— ${s.error ? '未就绪，先补错误' : '可以开工'}`, ''];
+  for (const h of headerLines) lines.push(h, '');
   const groups = new Map<string, Finding[]>();
   for (const f of findings) {
     const k = f.screen ?? '';

@@ -16,7 +16,7 @@ import { parseDocument } from 'yaml';
 import { draftAbs, renameDraftFile, writeDraftFile } from './draftFiles';
 import { navtitleBinary, ocrLines, ocrNavTitle } from './ocr';
 import { filePathsFromPlist, isPdf, pdfpagesBinary, renderPdf } from './pdf';
-import { checkText, loadApiDoc, loadTests, openPackage, recheck } from './project';
+import { apiDocAccept, apiDocDiff, checkText, ensureApiDocLock, loadApiDoc, loadTests, openPackage, recheck } from './project';
 import { atomicWrite } from './atomic';
 import { addRecent, checkTrashable, listRecent, readRecent, removeRecent } from './recent';
 import { forgetPending } from './pending';
@@ -266,7 +266,17 @@ function registerIpc() {
   ipcMain.handle('pkg:checkText', (_e, dir: string, text: string) => {
     try { return checkText(dir, text); } catch { return null; }
   });
-  ipcMain.handle('apidoc:load', (_e, dir: string, repo: string, apiDoc: string) => loadApiDoc(dir, repo, apiDoc));
+  ipcMain.handle('apidoc:load', (_e, dir: string, repo: string, apiDoc: string) => {
+    const r = loadApiDoc(dir, repo, apiDoc);
+    // 读到文档而包里还没有锁：记下这一版当基线（之后换版才有得比）；截图模式只读
+    if (!isShot && r.state === 'ok') { try { ensureApiDocLock(dir, repo, apiDoc); } catch { /* 包目录只读等：下次再记 */ } }
+    return r;
+  });
+  ipcMain.handle('apidoc:diff', (_e, dir: string, repo: string, specText: string, newSource: string) => apiDocDiff(dir, repo, specText, newSource));
+  ipcMain.handle('apidoc:accept', (_e, dir: string, repo: string, source: string) => {
+    if (isShot) return false;
+    try { return apiDocAccept(dir, repo, source); } catch { return false; }
+  });
   ipcMain.handle('tests:load', (_e, dir: string, repo: string, tests: string, sections: string[]) => loadTests(dir, repo, tests, sections));
   ipcMain.handle('clipboard:writeText', (_e, text: string) => {
     if (isShot) return true; // 截图模式不动用户的剪贴板

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { valuesOf } from '../../../../../spec-core/src/apidoc';
+import { isPendingApi } from '../../../../../spec-core/src/types';
 import type { ApiDoc, Screen } from '../../../shared/api';
 import { whenFor } from '../lib/findings';
 import { apisOf, declaredBranches, entryOf, screenPorts, suspectedBranches } from '../lib/branches';
 import type { PortInfo } from '../lib/branches';
+import { addPendingPatches, replacePendingPatches } from '../lib/apiPending';
 import { addApisPatches, delPath, removeApiPatches, removeIndices, screenIndex, screenSet } from '../lib/specEdit';
 import { commit, editField, links, openPopover, requestReveal, store } from '../store';
 import ApiPicker from './ApiPicker.vue';
@@ -14,6 +16,8 @@ type Entry = ApiDoc['entries'][number];
 const props = defineProps<{ screen: Screen }>();
 
 const picking = ref(false);
+/** 正在把第几条待文档接口换成文档里的接口（null = 没有） */
+const replacing = ref<number | null>(null);
 const manualOpen = ref<Record<number, boolean>>({});
 const manualField = ref<Record<number, string>>({});
 const sid = computed(() => props.screen.id);
@@ -29,6 +33,20 @@ function pick(es: Entry[]) {
   if (!es.length) return;
   commit(`${sid.value} 添加 ${es.length} 个接口`, addApisPatches(store.spec, sid.value, es.map((e) => ({ ref: e.ref || undefined, endpoint: e.endpointName }))));
 }
+function pickPending(text: string) {
+  picking.value = false;
+  commit(`${sid.value} 添加待文档接口`, addPendingPatches(store.spec, sid.value, text));
+}
+function replacePicked(es: Entry[]) {
+  const ai = replacing.value;
+  replacing.value = null;
+  if (ai === null || !es.length) return;
+  commit(`${sid.value} 待文档接口换成文档里的接口`, replacePendingPatches(store.spec, sid.value, ai, es[0]));
+}
+const isPend = (api: (typeof apis.value)[number]) => isPendingApi(api);
+/** 文档没到（没配 / 读不到）：接口的分支取值只能手填，和待文档接口一样 */
+const noDoc = computed(() => !store.apiDoc);
+const showBranch = (api: (typeof apis.value)[number]) => isPend(api) || noDoc.value || !!entryOf(store.apiDoc, api);
 function noApis() { commit(`${sid.value} 本页没有接口`, screenSet(store.spec, sid.value, ['apis'], 'none')); }
 function undoNone() { commit(`${sid.value} 改为选接口`, [{ op: 'delete', path: ['screens', screenIndex(store.spec, sid.value), 'apis'] }]); }
 function remove(ai: number) { commit(`${sid.value} 移除接口`, removeApiPatches(store.spec, sid.value, ai)); }
@@ -146,18 +164,30 @@ const docFields = (entry: Entry | undefined) => (entry ? [...new Set(entry.field
       <button class="btn sm" @click="noApis">本页没有接口</button>
     </div>
 
-    <div v-for="(api, ai) in apis" :key="ai" class="api-card">
-      <div class="api-top">
+    <div v-for="(api, ai) in apis" :key="ai" class="api-card" :class="{ pending: isPend(api) }" :data-pending="isPend(api) ? '1' : undefined">
+      <div v-if="isPend(api)" class="api-top">
+        <span class="tag pend">接口待文档</span>
+        <b class="api-name">待文档：{{ api.pending }}</b>
+        <button v-if="store.apiDocState === 'ok'" class="btn sm" data-test="pend-replace" @click="replacing = ai"><Icon name="refresh-cw" />换成文档里的接口</button>
+        <button class="btn sm" aria-label="移除这个接口" @click="remove(ai)"><Icon name="trash-2" />移除</button>
+      </div>
+      <div v-else class="api-top">
         <span class="mono api-ref">{{ api.ref ? `#${api.ref}` : '无编号' }}</span>
         <b class="api-name">{{ entryOf(store.apiDoc, api)?.title || api.endpoint }}</b>
         <button class="btn sm" aria-label="移除这个接口" @click="remove(ai)"><Icon name="trash-2" />移除</button>
       </div>
-      <div class="api-sub">
+      <div v-if="isPend(api)" class="pend-edit">
+        <label>用途<input class="input" :value="String(api.pending ?? '')" placeholder="这个接口用来做什么（例：保存便签）" @input="editField(sid, ['apis', ai, 'pending'], ($event.target as HTMLInputElement).value, '接口用途')" /></label>
+        <label>何时调<input class="input" :value="String(api.when ?? '')" placeholder="例：点确定（可不填）" @input="editField(sid, ['apis', ai, 'when'], ($event.target as HTMLInputElement).value, '接口何时调')" /></label>
+        <div class="none-txt">文档到了以后点「换成文档里的接口」，入参和返回字段再核对；骨架和界面可以先做。</div>
+      </div>
+      <div v-else class="api-sub">
         <span class="mono">{{ api.endpoint }}</span>
         <template v-if="entryOf(store.apiDoc, api)">
           <span v-if="entryOf(store.apiDoc, api)!.methodKnown" class="derived">{{ entryOf(store.apiDoc, api)!.method }}<em>文档识别</em></span>
           <span v-else class="derived unk">请求方式：文档未给出</span>
         </template>
+        <span v-else-if="noDoc" class="derived unk">接口文档还没到：分支取值先手填</span>
         <span v-else class="derived bad">文档里找不到这个接口</span>
       </div>
 
@@ -171,7 +201,7 @@ const docFields = (entry: Entry | undefined) => (entry ? [...new Set(entry.field
         </div>
       </div>
 
-      <div v-if="entryOf(store.apiDoc, api)" class="api-branch" data-focus="api-branches">
+      <div v-if="showBranch(api)" class="api-branch" data-focus="api-branches">
         <template v-for="s in suspectedBranches(api, store.apiDoc)" :key="s.field">
           <div class="suspect">
             <Icon name="triangle-alert" />
@@ -210,12 +240,15 @@ const docFields = (entry: Entry | undefined) => (entry ? [...new Set(entry.field
           </div>
         </div>
 
-        <div v-if="!suspectedBranches(api, store.apiDoc).length && !declaredBranches(api, store.apiDoc).length" class="no-suspect">
+        <div v-if="isPend(api) || !entryOf(store.apiDoc, api)" class="no-suspect small">
+          <template v-if="!declaredBranches(api, store.apiDoc).length">文档没到：要按返回字段跳转时，写字段名和它的取值</template>
+        </div>
+        <div v-else-if="!suspectedBranches(api, store.apiDoc).length && !declaredBranches(api, store.apiDoc).length" class="no-suspect">
           未识别到疑似跳转字段 · 本页跳转仅由按钮触发
           <button class="lnk" @click="manualOpen[ai] = !manualOpen[ai]">手动指定</button>
         </div>
         <div v-else class="no-suspect small"><button class="lnk" @click="manualOpen[ai] = !manualOpen[ai]">手动指定其他字段</button></div>
-        <div v-if="manualOpen[ai]" class="manual-pick">
+        <div v-if="manualOpen[ai] || isPend(api) || !entryOf(store.apiDoc, api)" class="manual-pick">
           <input class="input mono" list="doc-fields" :value="manualField[ai] ?? ''" placeholder="返回字段名" @input="manualField[ai] = ($event.target as HTMLInputElement).value" />
           <datalist id="doc-fields"><option v-for="f in docFields(entryOf(store.apiDoc, api))" :key="f" :value="f" /></datalist>
           <button class="btn sm" :disabled="!(manualField[ai] ?? '').trim()" @click="declare(ai, manualField[ai] ?? '', docHasValues(api, manualField[ai] ?? ''))">声明为跳转字段</button>
@@ -223,5 +256,6 @@ const docFields = (entry: Entry | undefined) => (entry ? [...new Set(entry.field
       </div>
     </div>
   </div>
-  <ApiPicker v-if="picking" :screen-id="sid" @pick="pick" @close="picking = false" />
+  <ApiPicker v-if="picking" :screen-id="sid" @pick="pick" @pending="pickPending" @close="picking = false" />
+  <ApiPicker v-if="replacing !== null" :screen-id="sid" single @pick="replacePicked" @close="replacing = null" />
 </template>

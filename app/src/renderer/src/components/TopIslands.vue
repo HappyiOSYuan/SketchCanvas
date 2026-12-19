@@ -17,6 +17,8 @@ const props = defineProps<{
   copied: boolean;
   /** 需求包不在 <repo>/ModuleDocs/Specs/ 下 */
   outsideTrunk: boolean;
+  /** 待文档接口：数量、徽标文字、悬停列表；没有时为 null */
+  pending?: { count: number; text: string; title: string } | null;
 }>();
 const emit = defineEmits<{ togglePanel: []; save: []; recheck: []; reveal: []; kickoff: []; openApis: []; openFlows: []; home: [] }>();
 
@@ -69,6 +71,7 @@ const kickTitle = computed(() => {
       <span v-if="rest" class="rest">{{ rest }}</span>
       <Icon name="chevron-down" class="chev" />
     </button>
+    <button v-if="pending" class="badge pend" data-test="pending-badge" :title="`${pending.title}\n（点击打开「接口与清单」）`" @click="emit('openApis')">{{ compact ? `${pending.count} 待文档` : pending.text }}</button>
     <button class="btn sm kick" :class="{ done: copied, 'just-ready': crossed }" :disabled="!ok" :title="kickTitle" @click="emit('kickoff')">
       <Icon :name="copied ? 'circle-check' : 'copy'" />{{ copied ? '已复制' : compact ? '开工指令' : '复制开工指令' }}
     </button>

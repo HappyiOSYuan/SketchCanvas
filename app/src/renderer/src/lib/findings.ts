@@ -20,7 +20,7 @@ export const DIR_HINT = '代码目录要选 trunk 里的文件夹';
 
 /** 去掉「留到 X 门：」和「<页面>：」前缀，只留规则本身说的话。 */
 export function bareMessage(f: PlainFinding): string {
-  const m = f.message.replace(/^留到 \w+ 门：/, '');
+  const m = f.message.replace(/^(?:接口待文档，)?留到 \w+ 门：/, '');
   return f.screen && m.startsWith(`${f.screen}：`) ? m.slice(f.screen.length + 1) : m;
 }
 
@@ -71,12 +71,15 @@ function rewrite(id: string, m: string): string | null {
       if ((r = /^(.+?)：ref (.+?) 对应的接口是 (.+?)，与 endpoint (.+?) 不一致$/.exec(m))) return `接口编号 ${r[2]} 对应的是 ${r[3]}，和 ${r[4]} 对不上，重新选接口`;
       if ((r = /^(.+?)：(.+) 在文档里出现 \d+ 处/.exec(m))) return `${r[2]} 在接口文档里有好几条，重新选一次来指定哪一条`;
       if ((r = /^(.+?)：没有写 ref 或 endpoint$/.exec(m))) return '有一个接口没选清楚，删掉后重新选';
+      if ((r = /^(.+?) 已有 ref \/ endpoint，pending 可以删掉/.exec(m))) return `${r[1]} 已经选了文档里的接口，「接口待文档」那行可以删掉`;
       return null;
     case 'S04':
       if ((r = /^(.+?) 的 (\S+) 可能为空（null），但没有/.exec(m))) return `${r[1]} 返回 ${r[2]} 为空时去哪页：拉一条连线，或标为忽略`;
       if ((r = /^(.+?) 的 (\S+) 可能为 (\S+)，但没有/.exec(m))) return `${r[1]} 返回 ${r[2]}=${r[3]} 时去哪页：拉一条连线，或标为忽略`;
       if ((r = /^(.+?) 的 branches 声明了 (\S+)，但文档返回表里没有/.exec(m))) return `${r[1]} 的返回里没有「${r[2]}」这个字段：手填它的取值，或取消「这个字段决定跳转」`;
       if ((r = /^(.+?) 的 (\S+) 被声明为分支字段，但文档(?:未给出返回字段表|未列出取值)/.exec(m))) return `${r[1]} 的「${r[2]}」文档没列出取值：手填取值，或取消「这个字段决定跳转」`;
+      if ((r = /^(.+?) 的 (\S+) 文档列出 (.+?)，手填 values 里没有/.exec(m))) return `${r[1]} 的「${r[2]}」文档列出了 ${r[3]}，你手填的取值里没有：确认后补连线，或标为忽略`;
+      if ((r = /^(.+?) 的 (\S+) 手填的 (.+?) 文档里没有/.exec(m))) return `${r[1]} 的「${r[2]}」你手填的 ${r[3]} 文档里没有：核对一下是不是写错了`;
       return null;
     case 'S13':
       if ((r = /^links\[(\d+)\]（.*）：deviation 没写原因$/.exec(m))) return `这条连线要写原因（第 ${Number(r[1]) + 1} 条的「偏离」说明）`;
@@ -126,6 +129,20 @@ function rewrite(id: string, m: string): string | null {
       return null;
     case 'S16':
       if ((r = /^(.+?) 缺少必填入参 (.+?)，请在 params/.exec(m))) return `${r[1]} 的必填入参 ${r[2]} 还没写值从哪来`;
+      return null;
+    case 'S19':
+      if ((r = /^接口待文档：(.+)（([^（）]*)）$/.exec(m))) return `接口待文档：${r[1]}（AI 会先做界面，文档到了再接请求）`;
+      if (m.startsWith('没有配置 module.sources.api_doc')) return '还没有接口文档：可以先标「接口待文档」，写代码前要补上';
+      if ((r = /^接口文档不存在：(.+)$/.exec(m))) return `接口文档找不到：${r[1]}（在「更多 › 接口与清单」里换一个）`;
+      if ((r = /^(.+?) 的 (\S+) 是分支字段，文档没到/.exec(m))) return `${r[1]} 的「${r[2]}」决定跳转，但文档还没到：手填它的取值，或等文档`;
+      return null;
+    case 'S20':
+      if (m.startsWith('接口文档已换版')) return '接口文档换了版本，在「接口与清单」里查看变化并确认';
+      if ((r = /^接口文档换版：(\S+) 已从新版消失（(影响：[^）]*)）$/.exec(m))) return `接口 ${r[1]} 新版文档里没有了（${r[2]}）：换一个接口，或向后端确认`;
+      if ((r = /^接口文档换版：(\S+) 改了路径 \S+ → (\S+)（(影响：[^）]*)）$/.exec(m))) return `接口 ${r[1]} 改了路径，新版是 ${r[2]}（${r[3]}）：把引用改成新路径`;
+      if ((r = /^接口文档换版：(\S+) 新增必填入参 (.+?)（(影响：[^；）]*)/.exec(m))) return `接口 ${r[1]} 新增必填入参 ${r[2]}（${r[3]}）：写进 params，说明值从哪来`;
+      if ((r = /^接口文档换版：(\S+) (\S+) 取值 (.+?)（(影响：[^；）]*)/.exec(m))) return `接口 ${r[1]} 的「${r[2]}」取值有变化：${r[3]}（${r[4]}）：对照新取值补连线或忽略`;
+      if ((r = /^接口文档换版：(\S+) 返回字段 (.+?)（(影响：[^；）]*)）$/.exec(m))) return `接口 ${r[1]} 返回字段有变化：${r[2]}（${r[3]}）：看看用到的字段还在不在`;
       return null;
     case 'S18':
       if (m === 'variant_of 必须是主页面的 id') return '这是某页的另一种展示，还没选主页面';

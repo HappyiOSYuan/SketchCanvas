@@ -4,10 +4,10 @@ import { newScreen } from '../../../../spec-core/src/defaults';
 import type { SpecPatch } from '../../main/saveSpec';
 import type { MenuAction } from '../../shared/api';
 import { saveSpec } from '../../main/saveSpec';
-import type { ApiDoc, ApiRef, CanvasFile, Finding, GateChecks, Link, PackageData, ParseErrorInfo, Screen, Spec, TestsResult } from '../../shared/api';
+import type { ApiDoc, ApiDocChange, ApiRef, CanvasFile, Finding, GateChecks, Link, PackageData, ParseErrorInfo, Screen, Spec, TestsResult } from '../../shared/api';
 import { decideExternal } from './lib/externalChange';
 import { parseS04, whenFor } from './lib/findings';
-import { inTrunkSpecs, kickoffCommand } from './lib/kickoff';
+import { inTrunkSpecs, kickoffCommand, tildePath } from './lib/kickoff';
 import { GRID, alignRows, alignSnap } from './lib/align';
 import { cardHeight, setDraftAspect } from './lib/draftSize';
 import { PAGE_H, PAGE_W, pageHeights } from './lib/graph';
@@ -49,6 +49,8 @@ interface UIState {
   dialog: 'apis' | 'flows' | null;
   /** 开工指令按钮的「已复制」状态（2 秒） */
   kickoffCopied: boolean;
+  /** 换接口文档的变化清单确认窗（replace = 选了新文件、确认后才替换；confirm = 原地改了、确认这一版） */
+  apiDocDiff: { mode: 'replace' | 'confirm'; newSource: string; oldSource: string; baseline: 'lock' | 'current' | 'none'; changes: ApiDocChange[] } | null;
   /** 画布平移请求：由 CanvasView 执行 */
   reveal: { ids: string[]; tick: number; withPopover: boolean } | null;
 }
@@ -88,7 +90,7 @@ interface State {
 
 const blankUi = (): UIState => ({
   sheetId: null, sheetSection: null, sheetFocus: null, focusTick: 0, popover: null, todoOpen: false, renamingId: null,
-  hoverNode: null, hoverEdge: null, selectedEdge: null, selectedNode: null, confirm: null, reveal: null, dialog: null, kickoffCopied: false,
+  hoverNode: null, hoverEdge: null, selectedEdge: null, selectedNode: null, confirm: null, apiDocDiff: null, reveal: null, dialog: null, kickoffCopied: false,
 });
 
 export const store = reactive<State>({
@@ -219,6 +221,46 @@ export async function loadApiDoc(): Promise<void> {
   store.apiDocPath = r.path ?? '';
   store.rev++;
 }
+
+const API_DOC_PATH = ['module', 'sources', 'api_doc'];
+const baseName = (p: string) => p.split('/').filter(Boolean).pop() ?? p;
+
+/** 「更换 / 选择接口文档」：选文件 → 先对比 → 没变化直接换，有变化弹确认窗。 */
+export async function chooseApiDoc(): Promise<void> {
+  const p = await window.sa.chooseFile('选择接口文档（.md）', ['md', 'markdown', 'txt']);
+  if (!p) return;
+  const home = await window.sa.homeDir();
+  await proposeApiDoc(tildePath(p, home), 'replace');
+}
+
+/** replace：newSource 是刚选的新文件；confirm：newSource 就是当前 api_doc（原地改了内容，查看变化并确认）。 */
+export async function proposeApiDoc(newSource: string, mode: 'replace' | 'confirm'): Promise<void> {
+  const pkg = store.pkg;
+  if (!pkg) return;
+  const repo = store.spec.module?.repo ?? '';
+  const d = await window.sa.apiDocDiff(pkg.dir, repo, store.specText, newSource);
+  if (d.state === 'missing') { flash(`这个文件读不到：${baseName(newSource)}`); return; }
+  const oldSource = d.oldSource ?? '';
+  if (mode === 'replace' && (d.baseline === 'none' || !d.changes.length)) {
+    await applyApiDoc('replace', newSource);
+    flash(`已换成 ${baseName(newSource)}，没有影响本包的接口变化`);
+    return;
+  }
+  store.ui.apiDocDiff = { mode, newSource, oldSource, baseline: d.baseline, changes: d.changes };
+}
+
+/** 确认换版：replace 先把路径写进 spec，再读文档、记下这一版、重新检查。锁在确认时立即写（不等保存），所以换版后即使不保存，下次对比的基线也是这一版。 */
+export async function applyApiDoc(mode: 'replace' | 'confirm', newSource: string): Promise<void> {
+  const pkg = store.pkg;
+  if (!pkg) return;
+  if (mode === 'replace') editPath('换接口文档', API_DOC_PATH, newSource);
+  await loadApiDoc();
+  await window.sa.apiDocAccept(pkg.dir, store.spec.module?.repo ?? '', newSource);
+  await recheck();
+}
+
+/** 检查结果里是否有「接口文档已换版」（S20）：原地改了内容、还没确认。 */
+export const apiDocStale = computed(() => !!store.checks && store.checks.design.some((f) => f.id === 'S20'));
 
 // ---------- 编辑：补丁 → 新文本 → 历史 → 防抖检查 ----------
 
@@ -932,6 +974,7 @@ export function openPopover(p: Popover) {
 
 export function closeOverlays(): boolean {
   const ui = store.ui;
+  if (ui.apiDocDiff) { ui.apiDocDiff = null; return true; }
   if (ui.confirm) { ui.confirm = null; return true; }
   if (ui.dialog) { ui.dialog = null; return true; }
   if (ui.popover) { ui.popover = null; ui.selectedEdge = null; return true; }
@@ -960,7 +1003,10 @@ export function focusFinding(f: Finding) {
     if (sid) { openSheet(sid, 'api', 'api-branches'); requestReveal([sid]); }
     return;
   }
-  if (!sid) return;
+  if (!sid) {
+    if (f.id === 'S19' || f.id === 'S20' || f.id === 'S03') store.ui.dialog = 'apis';
+    return;
+  }
   if (f.id === 'S13' && /deviation/.test(m)) {
     const li = /links\[(\d+)\]/.exec(m);
     if (li) {
@@ -971,7 +1017,7 @@ export function focusFinding(f: Finding) {
     }
   }
   if (f.id === 'S13') { openSheet(sid, 'api', 'ignore-reason'); requestReveal([sid]); return; }
-  if (f.id === 'S02' || f.id === 'S03') { openSheet(sid, 'api', 'api-pick'); requestReveal([sid]); return; }
+  if (f.id === 'S02' || f.id === 'S03' || f.id === 'S19' || f.id === 'S20') { openSheet(sid, 'api', 'api-pick'); requestReveal([sid]); return; }
   if (/links\[/.test(m)) { openSheet(sid, 'out'); requestReveal([sid]); return; }
   openSheet(sid, 'basic', 'basic-first');
   requestReveal([sid]);

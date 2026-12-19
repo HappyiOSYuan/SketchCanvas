@@ -14,6 +14,8 @@ export interface Message { component: string; text: string; }
 export interface BranchDecl { field: string; values?: (string | number | boolean | null)[] }
 
 export interface ApiRef {
+  /** 待文档接口：一句用途；没有 ref / endpoint 时才算待文档 */
+  pending?: string;
   ref?: string | number;
   endpoint?: string;
   when?: string;
@@ -114,8 +116,18 @@ export const GATES: Gate[] = ['design', 'code', 'accept'];
 export const RULE_GATE: Record<string, Gate> = {
   S01: 'design', S02: 'design', S03: 'design', S04: 'design', S13: 'design',
   S05: 'code', S06: 'code', S07: 'code', S09: 'code', S14: 'code', S16: 'code',
+  S19: 'code',
   S08: 'accept',
 };
+/** 这些规则在所属门之前降为 warn（而不是 info） */
+export const WARN_BEFORE_GATE = new Set(['S19']);
+
+/** ref / endpoint 至少写了一个 */
+export const hasRefOrEndpoint = (a: ApiRef): boolean =>
+  (a.ref !== undefined && a.ref !== null && String(a.ref).trim() !== '') || (typeof a.endpoint === 'string' && a.endpoint.trim() !== '');
+/** 待文档接口：pending 非空 且 没有 ref / endpoint */
+export const isPendingApi = (a: ApiRef): boolean =>
+  typeof a.pending === 'string' && a.pending.trim() !== '' && !hasRefOrEndpoint(a);
 
 /** 页面类型（用户 2026-12-17）：值存小写标识，界面和任务计划显示基类；新建页面默认 swiftui */
 export const KINDS = ['swiftui', 'form', 'jlybase'];
