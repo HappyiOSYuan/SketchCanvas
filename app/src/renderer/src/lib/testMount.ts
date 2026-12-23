@@ -2,6 +2,7 @@ import { suggestTests } from '../../../../../spec-core/src/suggest';
 import { expandIds } from '../../../../../spec-core/src/tests';
 import type { TestItem } from '../../../../../spec-core/src/tests';
 import type { Spec } from '../../../shared/api';
+import { arr } from './guards';
 
 export type MountState = 'mounted' | 'skipped' | 'suggested' | 'unmounted';
 export interface TestRow {
@@ -11,8 +12,6 @@ export interface TestRow {
   where?: string;
   reasons: string[];
 }
-
-const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
 /** 测试清单每条的挂载状态：已挂 / 已跳过 / 程序猜了页面 / 没有建议。 */
 export function testRows(spec: Spec, items: TestItem[]): TestRow[] {

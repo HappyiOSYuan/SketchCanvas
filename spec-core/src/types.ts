@@ -7,8 +7,6 @@ export interface Finding {
   message: string;
 }
 
-export interface Reasoned { id?: string; value?: string; field?: string; reason?: string; }
-
 export interface Message { component: string; text: string; }
 
 /** 「落到」标记：写在被落到的条目上，指向 module.notes 里的说明条目 id */
@@ -56,7 +54,6 @@ export interface Note {
   manual?: string;
 }
 export const NOTE_SKIP_KINDS = ['out_of_scope', 'background'];
-export const NOTE_LAND_FIELDS = ['states', 'on'];
 export const DISPLAY_KINDS = ['sort', 'default', 'format'];
 
 export interface BranchDecl { field: string; values?: (string | number | boolean | null)[] }

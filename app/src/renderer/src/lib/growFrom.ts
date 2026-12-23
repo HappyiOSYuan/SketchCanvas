@@ -159,7 +159,7 @@ export function growHooks(opts: GrowOpts = {}) {
     return { running, snap, s };
   }
 
-  function run(el: HTMLElement, s: State, node: Element, frames: Keyframe[], duration: number, easing: string, fill: FillMode, onFinish?: () => void) {
+  function run(s: State, node: Element, frames: Keyframe[], duration: number, easing: string, fill: FillMode, onFinish?: () => void) {
     const a = node.animate(frames, { duration, easing, fill });
     s.anims.push(a);
     if (onFinish) a.onfinish = onFinish;
@@ -180,7 +180,7 @@ export function growHooks(opts: GrowOpts = {}) {
     const fill: FillMode = entering ? 'backwards' : 'forwards';
 
     if (reduced.value) {
-      run(el, s, el, [{ opacity: running ? Number(snap.root) : entering ? 0 : 1 }, { opacity: entering ? 1 : 0 }], DUR.reduced, 'linear', fill, finish);
+      run(s, el, [{ opacity: running ? Number(snap.root) : entering ? 0 : 1 }, { opacity: entering ? 1 : 0 }], DUR.reduced, 'linear', fill, finish);
       return;
     }
 
@@ -188,9 +188,9 @@ export function growHooks(opts: GrowOpts = {}) {
     if (hasMask) {
       const bg = getComputedStyle(el).backgroundColor;
       const kids = Array.from(el.children).filter((c) => c !== win && !c.contains(win) && !win.contains(c));
-      run(el, s, el, entering ? [{ backgroundColor: 'transparent' }, { backgroundColor: bg }] : [{ backgroundColor: bg }, { backgroundColor: 'transparent' }], entering ? DUR.maskIn : DUR.maskOut, entering ? EASE_OUT : EASE_EXIT, fill);
+      run(s, el, entering ? [{ backgroundColor: 'transparent' }, { backgroundColor: bg }] : [{ backgroundColor: bg }, { backgroundColor: 'transparent' }], entering ? DUR.maskIn : DUR.maskOut, entering ? EASE_OUT : EASE_EXIT, fill);
       for (const k of kids) {
-        run(el, s, k, entering ? [{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }], entering ? DUR.maskIn + 80 : DUR.maskOut, entering ? EASE_OUT : EASE_EXIT, fill);
+        run(s, k, entering ? [{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }], entering ? DUR.maskIn + 80 : DUR.maskOut, entering ? EASE_OUT : EASE_EXIT, fill);
       }
     }
 
@@ -222,9 +222,9 @@ export function growHooks(opts: GrowOpts = {}) {
       const frames: Keyframe[] = entering
         ? [running ? cur : small, { opacity: 1, offset: 0.35 }, big]
         : [running ? cur : big, { opacity: 1, offset: 0.6 }, small];
-      run(el, s, win, frames, t, entering && opts.spring ? EASE_SPRING : easing, fill, finish);
+      run(s, win, frames, t, entering && opts.spring ? EASE_SPRING : easing, fill, finish);
       for (const k of Array.from(win.children)) {
-        run(el, s, k, entering ? [{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0, offset: 0.35 }, { opacity: 0 }], t, easing, fill);
+        run(s, k, entering ? [{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0, offset: 0.35 }, { opacity: 0 }], t, easing, fill);
       }
       return;
     }
@@ -238,7 +238,7 @@ export function growHooks(opts: GrowOpts = {}) {
     const t = springIn ? DUR.spring : dur(0, 0, plain === 'scale' ? DUR.plainIn : DUR.slideIn, plain === 'scale' ? DUR.plainOut : DUR.slideOut);
     // 弹簧入场：从侧面 48px 外滑入，冲过头再回弹；透明度在前 30% 就到 1，不跟着弹
     const from: Keyframe = springIn && plain !== 'scale' ? { translate: plain === 'slide-right' ? '48px 0px' : '-48px 0px', scale: '1 1', opacity: '0' } : { ...p, opacity: '0' };
-    run(el, s, win, entering ? [running ? cur : from, rest] : [running ? cur : rest, gone], t, springIn ? EASE_SPRING : easing, fill, finish);
+    run(s, win, entering ? [running ? cur : from, rest] : [running ? cur : rest, gone], t, springIn ? EASE_SPRING : easing, fill, finish);
   }
 
   return {

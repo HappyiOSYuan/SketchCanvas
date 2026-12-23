@@ -2,7 +2,7 @@
 import { growHooks } from '../lib/growFrom';
 const viewerGrow = growHooks({ target: '.viewer-img' });
 const modalGrow = growHooks({ target: '.modal' });
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { KINDS, kindLabel } from '../../../../../spec-core/src/types';
 import { fileToPng } from '../lib/image';
 import { isVariant, unconfirmedStates, variantIdsOf } from '../lib/specEdit';

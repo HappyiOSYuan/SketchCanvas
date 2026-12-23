@@ -2,6 +2,7 @@ import { autoBranchFields, findEntry, parseWhen, valuesOf } from '../../../../..
 import type { ApiDoc, ApiEntry } from '../../../../../spec-core/src/apidoc';
 import { isPendingApi } from '../../../../../spec-core/src/types';
 import type { ApiRef, Link, Screen } from '../../../shared/api';
+import { isObj } from './guards';
 
 type BranchItem = string | { field: string; values?: (string | number | boolean | null)[] };
 
@@ -29,8 +30,6 @@ export interface PortInfo {
   to?: string;
   reason?: string;
 }
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export function apisOf(screen: Screen | undefined): ApiRef[] {
   return screen && Array.isArray(screen.apis) ? (screen.apis as ApiRef[]).filter(isObj) : [];

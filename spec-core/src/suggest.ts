@@ -2,6 +2,7 @@ import { expandIds } from './tests.js';
 import type { TestItem } from './tests.js';
 import { endpointBase } from './apidoc.js';
 import type { Spec } from './types.js';
+import { arr } from './util.js';
 
 export interface TestSuggestion { testId: string; screen: string | null; score: number; reasons: string[] }
 
@@ -36,10 +37,10 @@ export function suggestTests(spec: Spec, tests: TestItem[]): TestSuggestion[] {
       const sources: { label: string; w: number; texts: string[] }[] = [
         { label: '接口', w: 3, texts: (Array.isArray(s.apis) ? s.apis : []).map((a) => (a.endpoint ? endpointBase(a.endpoint) : '')).filter(Boolean) },
         { label: '页面标题', w: 3, texts: [s.title ?? ''] },
-        { label: '提示文案', w: 3, texts: (s.messages ?? []).map((m) => m.text) },
+        { label: '提示文案', w: 3, texts: arr<{ text: string }>(s.messages).map((m) => m?.text) },
         { label: '连线触发', w: 2, texts: links.filter((l) => l.from === s.id).map((l) => l.trigger) },
-        { label: '输入项', w: 2, texts: (s.inputs ?? []).map((i) => i.field) },
-        { label: '页面要求', w: 2, texts: s.prompts?.do ?? [] },
+        { label: '输入项', w: 2, texts: arr<{ field: string }>(s.inputs).map((i) => i?.field) },
+        { label: '页面要求', w: 2, texts: arr<string>(s.prompts?.do) },
       ];
       for (const q of quotes) {
         for (const src of sources) {

@@ -7,6 +7,8 @@
  * 以及外层 .vue-flow__node 的 z-index，结束时全部 cancel，不留任何临时样式。
  */
 
+import { groupRows } from './align';
+
 export interface DealCard { id: string; x: number; y: number; w: number; h: number }
 export interface Pose { tx: number; ty: number; rot: number; scale: number; opacity: number; z: number }
 export interface DealPlan {
@@ -84,18 +86,9 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (x:
 }
 const dealEase = cubicBezier(0.3, 0, 0.25, 1.15);
 
-/** 阅读序（下标）：先按中心 y 排，中心 y 差 < 较矮者一半高算同一行（与 align.ts 行规则一致），行内按 x */
+/** 阅读序（下标）：分行规则同 align.ts 的排行，行内按 x */
 export function readingOrder(cards: DealCard[]): number[] {
-  const cy = (i: number) => cards[i].y + cards[i].h / 2;
-  const byY = cards.map((_, i) => i).sort((a, b) => cy(a) - cy(b) || a - b);
-  const rows: number[][] = [];
-  for (const i of byY) {
-    const last = rows[rows.length - 1];
-    const ref = last?.[0];
-    if (last && Math.abs(cy(i) - cy(ref)) < Math.min(cards[i].h, cards[ref].h) / 2) last.push(i);
-    else rows.push([i]);
-  }
-  return rows.flatMap((r) => [...r].sort((a, b) => cards[a].x - cards[b].x || a - b));
+  return groupRows(cards).flatMap((r) => [...r].sort((a, b) => cards[a].x - cards[b].x || a - b));
 }
 
 /** 发牌间隔（帧）：原 cue_k = 4k − 0.0792·k(k−1) 的相邻差 4 − 0.1584k，k 大了会变负，这里保底 0.8 帧，保证只增不减 */
@@ -188,8 +181,6 @@ export interface DealOptions {
 
 interface Running { anims: Animation[]; root: HTMLElement; end: () => void; off: () => void; onEnd?: () => void }
 let running: Running | null = null;
-
-export function dealRunning(): boolean { return running !== null; }
 
 /** 立即落到终点并清掉所有临时样式；没有在播就什么都不做 */
 export function finishDeal(): void {

@@ -2,9 +2,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseApiDoc } from './apidoc.js';
-import { checkSpecFile } from './check.js';
+import { checkSpecFileGates } from './check.js';
 import { expandHome, findClasses, loadSpecFile, resolveSource } from './load.js';
-import { buildPlan, className } from './plan.js';
+import { buildPlan, className, planInput } from './plan.js';
 import { buildTestCases, diffCases, renderTestsMd } from './testcases.js';
 import type { TestCaseSet } from './testcases.js';
 import type { PlanContext } from './plan.js';
@@ -12,7 +12,6 @@ import { filterSections, parseTests } from './tests.js';
 import { summarize } from './report.js';
 import { RULE_GATE } from './types.js';
 import { suggestTests } from './suggest.js';
-import type { Spec } from './types.js';
 
 const args = process.argv.slice(2);
 const oi = args.indexOf('--out-dir');
@@ -24,15 +23,14 @@ if (!specPath) {
   process.exit(2);
 }
 
-const { findings, specDir } = checkSpecFile(specPath, { gate: 'design' });
-const sum = summarize(findings);
+const { findings: gates, specDir } = checkSpecFileGates(specPath);
+const sum = summarize(gates.design);
 const { raw } = loadSpecFile(specPath);
-const spec = raw as Spec;
+const spec = planInput(raw);
 const mod = spec.module;
 const ctx: PlanContext = { specDir, errors: sum.error, warns: sum.warn };
-const codeRun = checkSpecFile(specPath, { gate: 'code' }).findings;
-ctx.codeQuestions = codeRun.filter((f) => f.level === 'error' && RULE_GATE[f.id] === 'code');
-ctx.acceptS08 = checkSpecFile(specPath, { gate: 'accept' }).findings.filter((f) => f.id === 'S08' && f.level === 'error').length;
+ctx.codeQuestions = gates.code.filter((f) => f.level === 'error' && RULE_GATE[f.id] === 'code');
+ctx.acceptS08 = gates.accept.filter((f) => f.id === 'S08' && f.level === 'error').length;
 const src = mod.sources;
 if (src?.api_doc) {
   const p = resolveSource(src.api_doc, specDir, mod.repo);

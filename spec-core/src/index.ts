@@ -1,4 +1,4 @@
-export { checkSpec, checkSpecFile, checkSpecFileGates, applyGate, buildCheckContext } from './check.js';
+export { checkSpec, checkSpecFile, checkSpecFileGates, checkGates, applyGate, buildCheckContext } from './check.js';
 export type { CheckContext, CheckOptions } from './check.js';
 export { GATES, RULE_GATE, isPendingApi } from './types.js';
 export { diffApiDocs, apiDocChangeFindings, readApiDocLock, writeApiDocLock } from './apidiff.js';

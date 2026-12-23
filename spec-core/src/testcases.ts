@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
-import { endpointBase, findEntry, parseWhen, valuesOf } from './apidoc.js';
+import { endpointBase, findEntry, parseWhen, topName, valuesOf } from './apidoc.js';
 import type { ApiDoc, ApiEntry } from './apidoc.js';
 import type { ApiRef, BranchDecl, Flow, Link, Screen, Spec } from './types.js';
 import { DEFAULT_STATES } from './defaults.js';
 import { hasRefOrEndpoint, isPendingApi } from './types.js';
 import { analyzeNotes, markIds, noteScreens } from './notes.js';
+import { arr, isObj, jsonSafe, str } from './util.js';
+import type { Obj } from './util.js';
 
 export type CaseKind = 'branch' | 'params' | 'message' | 'input' | 'flow' | 'rule' | 'display';
 export interface TestCase {
@@ -35,11 +37,6 @@ function negateValue(v: string): string {
 }
 const condText = (f: string, v: string) => (v === 'null' ? `${f} 为空` : v === '非空' ? `${f} 非空` : `${f}=${v}`);
 
-type Obj = Record<string, any>;
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const arr = <T = any>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
-const str = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
-
 /** 推断 / 待确认的内容：不生成用例 */
 export function isTentative(text: unknown): boolean {
   if (typeof text !== 'string') return false;
@@ -49,11 +46,12 @@ export function isTentative(text: unknown): boolean {
 
 const sha6 = (key: string) => createHash('sha1').update(key).digest('hex').slice(0, 6);
 const idPart = (s: string) => s.replace(/[^A-Za-z0-9_]/g, '_');
-const topName = (n: string) => n.split(/[[.]/)[0];
 
 interface Draft extends Omit<TestCase, 'id'> { key: string; owner: number }
 
-export function buildTestCases(spec: Spec, apiDoc?: ApiDoc | null): TestCaseSet {
+export function buildTestCases(input: Spec, apiDoc?: ApiDoc | null): TestCaseSet {
+  const safe = jsonSafe(input);
+  const spec = (isObj(safe) ? safe : {}) as unknown as Spec;
   const screens: Screen[] = arr<Screen>(spec.screens).filter(isObj) as Screen[];
   const links: Link[] = arr<Link>(spec.links);
   const flows: Flow[] = arr<Flow>(spec.flows);
@@ -85,7 +83,8 @@ export function buildTestCases(spec: Spec, apiDoc?: ApiDoc | null): TestCaseSet 
     const conds = parseWhen(when);
     conds.forEach(([f, v], ci) => {
       const flipped = conds.map(([f2, v2], i2) => (i2 === ci ? condText(f2, negateValue(v2)) : condText(f2, v2)));
-      const cut = text.length > 20 ? `${text.slice(0, 20)}…` : text;
+      const full = String(text ?? '');
+      const cut = full.length > 20 ? `${full.slice(0, 20)}…` : full;
       push({
         key: `${key}|not|${f}`, screen, kind: 'message',
         title: `${f}≠${v === 'null' ? '空' : v} 时不出「${cut}」`,
@@ -293,7 +292,7 @@ export function buildTestCases(spec: Spec, apiDoc?: ApiDoc | null): TestCaseSet 
 
   // ---------- links 里带 when 的 message
   links.forEach((l, li) => {
-    if (!isObj(l) || !isObj(l.message) || skipped(l.from)) return;
+    if (!isObj(l) || !isObj(l.message) || typeof l.from !== 'string' || skipped(l.from)) return;
     const src = `links[${li}].message`;
     if (!str(l.when)) return;
     if (isTentative(l.message.text) || isTentative(l.when)) { addManual(mainOf(l.from), `待确认，未生成用例：${l.trigger} 提示「${l.message.text}」（${l.when}）`, src); return; }
@@ -309,7 +308,7 @@ export function buildTestCases(spec: Spec, apiDoc?: ApiDoc | null): TestCaseSet 
       const src = `${fbase}.state[${sti}]`;
       const rule = typeof st.rule === 'string' ? st.rule : '';
       if (!rule) return;
-      const owner = screens.some((x) => x.id === st.show_on) ? mainOf(String(st.show_on)) : mainOf(arr<string>(f.screens)[0] ?? '');
+      const owner = screens.some((x) => x.id === st.show_on) ? mainOf(String(st.show_on)) : mainOf(flowScreen(f) ?? '');
       if (isTentative(rule)) { addManual(owner || undefined, `待确认，未生成用例：flow ${f.id} ${st.key}：${rule}`, src); return; }
       let hit = false;
       const mk = (tag: string, n: number, expect: Record<string, unknown>, title: string) => push({
@@ -331,10 +330,10 @@ export function buildTestCases(spec: Spec, apiDoc?: ApiDoc | null): TestCaseSet 
       if (!hit) addManual(owner || undefined, `流程状态 ${f.id}.${st.key}：${rule}`, src);
     });
     arr<{ id: string; when?: string; message?: { component: string; text: string } }>(f.interrupts).forEach((it, ii) => {
-      addManual(arr<string>(f.screens)[0], `流程 ${f.id} 中断 ${it?.id}：${it?.when ?? ''}${it?.message ? `（${it.message.component}「${it.message.text}」）` : ''}`, `${fbase}.interrupts[${ii}]`);
+      addManual(flowScreen(f), `流程 ${f.id} 中断 ${it?.id}：${it?.when ?? ''}${it?.message ? `（${it.message.component}「${it.message.text}」）` : ''}`, `${fbase}.interrupts[${ii}]`);
     });
     arr<{ trigger?: string; api?: string }>(f.exit).forEach((ex, ei) => {
-      addManual(arr<string>(f.screens)[0], `流程 ${f.id} 退出：${ex?.trigger ?? ''}${ex?.api ? `，调用 ${ex.api}` : ''}`, `${fbase}.exit[${ei}]`);
+      addManual(flowScreen(f), `流程 ${f.id} 退出：${ex?.trigger ?? ''}${ex?.api ? `，调用 ${ex.api}` : ''}`, `${fbase}.exit[${ei}]`);
     });
   });
 
@@ -360,6 +359,12 @@ export function buildTestCases(spec: Spec, apiDoc?: ApiDoc | null): TestCaseSet 
   manual.sort((a, b) => screenIdx(a.screen) - screenIdx(b.screen));
   function screenIdx(id?: string) { const i = id ? idxOf(id) : -1; return i < 0 ? screens.length : i; }
   return { version: 1, cases, manual };
+}
+
+/** 流程的第一个页面（不是字符串就当没有） */
+function flowScreen(f: Flow): string | undefined {
+  const s: unknown = arr(f.screens)[0];
+  return typeof s === 'string' ? s : undefined;
 }
 
 function apiName(a: ApiRef): string {

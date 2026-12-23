@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
+import { parse } from 'yaml';
 import { expandHome } from '../../../spec-core/src/load';
 import type { CreateArgs, CreateResult } from '../shared/api';
 import { atomicWrite } from './atomic';
@@ -13,7 +14,11 @@ export function tildify(p: string): string {
 
 /** 不加引号会被 YAML 读成数字 / 布尔 / null 的值（如模块名 1、true、null、0x1F、1e3） */
 const yamlNonString = (s: string) => /^[-+]?(\d|\.\d)/.test(s) || /^(true|false|yes|no|on|off|null|~|y|n)$/i.test(s);
-export const yamlStr = (s: string) => (/^[\w一-鿿./~-]+$/.test(s) && !yamlNonString(s) ? s : JSON.stringify(s));
+/** 不加引号写出去，按 YAML 1.2 和 1.1 都能原样读回来（「-」、.inf 这类读不回来） */
+const yamlPlain = (s: string) => {
+  try { return (['1.2', '1.1'] as const).every((version) => (parse(`k: ${s}`, { version }) as { k?: unknown }).k === s); } catch { return false; }
+};
+export const yamlStr = (s: string) => (/^[\w一-鿿./~-]+$/.test(s) && !yamlNonString(s) && yamlPlain(s) ? s : JSON.stringify(s));
 
 /** 检查 trunk 根目录：不存在 / 选成了 trunk 里的子目录（给出真正的根目录）/ 正常 */
 export function checkRepo(repo: string): { state: 'empty' | 'missing' | 'inside' | 'ok'; root?: string } {

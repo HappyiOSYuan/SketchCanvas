@@ -1,11 +1,12 @@
 import type { ApiDoc, CanvasFile, Finding, Spec } from '../../../shared/api';
 import { portKeyOfLink, screenPorts } from './branches';
 import type { PortInfo } from './branches';
-import { LABEL_H, curve, labelWidth, normalAt, nudgeLabel, pathOf, pointAt } from './geometry';
+import { LABEL_H, curve, labelWidth, normalAt, nudgeLabel, pathOf, pointAt, rectsOverlap } from './geometry';
 import type { Curve, Pt, Side } from './geometry';
 import { CARD_H, CARD_W, screenHeight } from './draftSize';
 import { layoutWithGrid } from './layout';
 import type { LayoutEdge, Positions } from './layout';
+import { arr, isObj } from './guards';
 
 /** 卡宽固定；PAGE_H 是缺省卡高（没有草稿图 / 还没拿到图片尺寸时用），真实卡高见 pageHeights */
 export const PAGE_W = CARD_W;
@@ -165,8 +166,6 @@ export function inferReturnTargets(links: unknown[], ids: Set<string>, l: { from
   }
   return out;
 }
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
 export const entryNodeId = (i: number) => `entry:${i}`;
 export const linkLabel = (l: { trigger?: string; when?: string; action?: string }) =>
@@ -509,7 +508,7 @@ export function buildEdges(spec: Spec, positions: Positions, opts: { doc?: ApiDo
   }));
 }
 
-export { pathOf };
+export { pathOf, rectsOverlap };
 
 /** 每个 flow 一个背景分组框：框住它的所有页面卡，上方留出标题条。 */
 export function flowBoxes(spec: Spec, positions: Positions): FlowBox[] {
@@ -547,8 +546,4 @@ export function flowBoxes(spec: Spec, positions: Positions): FlowBox[] {
     out.push({ id: `variants:${main}`, name: main, kind: 'variants', count: vs.length + 1, x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
   }
   return out;
-}
-
-export function rectsOverlap(a: Rect, b: Rect, gap = 0): boolean {
-  return a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 }

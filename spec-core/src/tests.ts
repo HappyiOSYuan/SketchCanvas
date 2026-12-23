@@ -16,7 +16,7 @@ export function parseTests(md: string): TestItem[] {
 }
 
 export function filterSections(items: TestItem[], sections?: string[]): TestItem[] {
-  if (!sections || sections.length === 0) return items;
+  if (!Array.isArray(sections) || sections.length === 0) return items;
   return items.filter((i) => sections.some((s) => i.section.includes(s)));
 }
 

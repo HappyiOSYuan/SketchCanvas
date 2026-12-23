@@ -44,8 +44,40 @@ const FILL_REACH = 24;
 const HEAD_MAX = 1600;
 /** 贴着连线的小实心块（箭头尖两翼交汇处）不超过这个面积就不按「实心矩形」排除 */
 const TIP_MAX = 60;
+/** 三角形收到尖端时的横断面宽度上限 */
+const POINT_MAX = 3;
 /** 箭头头部的平均色和连线颜色允许的色差 */
 const HEAD_DIFF = 50;
+
+/** 非零元素的下标（升序）。大片为零的地方一次跳 4 个，后面只遍历这些候选像素 */
+function nonZero(a: Uint8Array): Int32Array {
+  const out = new Int32Array(a.length);
+  const words = a.byteOffset % 4 === 0 ? new Uint32Array(a.buffer, a.byteOffset, a.length >>> 2) : null;
+  let n = 0;
+  for (let p = 0; p < a.length;) {
+    if (words && (p & 3) === 0 && words[p >>> 2] === 0) { p += 4; continue; }
+    if (a[p]) out[n++] = p;
+    p++;
+  }
+  return out.subarray(0, n);
+}
+
+/** 逐像素分类（结果只取决于 RGBA）：一段连续同色的像素（大片底色）只算一次，0 不用写 */
+function classify({ width, height, data }: SheetImage, of: (r: number, g: number, b: number, a: number) => number): Uint8Array {
+  const N = width * height;
+  const aligned = data.byteOffset % 4 === 0 ? data : data.slice();
+  const pixels = new Uint32Array(aligned.buffer, aligned.byteOffset, N);
+  const out = new Uint8Array(N);
+  for (let p = 0; p < N;) {
+    const c = pixels[p];
+    let e = p + 1;
+    while (e < N && pixels[e] === c) e++;
+    const v = of(data[p * 4], data[p * 4 + 1], data[p * 4 + 2], data[p * 4 + 3]);
+    if (v) for (let k = p; k < e; k++) out[k] = v;
+    p = e;
+  }
+  return out;
+}
 
 function backgroundOf(img: SheetImage): [number, number, number] {
   const { width: W, height: H, data } = img;
@@ -80,6 +112,11 @@ interface Mask { ink: Uint8Array; solid: Uint8Array; wallV: Uint8Array; wallH: U
 const isGridGray = (r: number, g: number, b: number) => Math.max(r, g, b) - Math.min(r, g, b) <= 10 && Math.max(r, g, b) <= 235;
 /** 网格线：中性灰、沿线方向连续 ≥ GRID_RUN、垂直方向粗 ≤ 2；还要整体等间距（见 tableGrid） */
 const GRID_RUN = 10;
+/**
+ * 真表格整张图上下、左右都有几十个格。只看「等间距」时，2–3 行 / 列的同尺寸黑框页也满足（那时「行距」其实是页高），
+ * 所以还要求 图高 / 行距、图宽 / 列距 都不小于这个数。
+ */
+const GRID_MIN_CELLS = 12;
 
 /**
  * 表格导出的图（WPS / Excel 转 PDF）：空白处铺满 1px 浅灰网格线，页面是盖住网格的白底单元格、没有边框。
@@ -87,10 +124,9 @@ const GRID_RUN = 10;
  * 返回 null = 不是这种图。
  */
 export function tableGrid(img: SheetImage): { grid: Uint8Array; fill: Uint8Array; pitch: number } | null {
-  const { width: W, height: H, data } = img;
+  const { width: W, height: H } = img;
   const N = W * H;
-  const gray = new Uint8Array(N);
-  for (let p = 0; p < N; p++) if (isGridGray(data[p * 4], data[p * 4 + 1], data[p * 4 + 2])) gray[p] = 1;
+  const gray = classify(img, (r, g, b) => (isGridGray(r, g, b) ? 1 : 0));
   const hr = new Uint16Array(N);
   const vr = new Uint16Array(N);
   for (let y = 0; y < H; y++) for (let x = 0; x < W;) {
@@ -133,6 +169,7 @@ export function tableGrid(img: SheetImage): { grid: Uint8Array; fill: Uint8Array
   const px = pitchOf('row');
   if (n < N * 0.003 || py.count < 200 || !py.regular || px.count < 50 || !px.regular) return null;
   const pitch = py.pitch;
+  if (H / pitch < GRID_MIN_CELLS || W / px.pitch < GRID_MIN_CELLS) return null;
   // 页面 = 上下两条横网格线隔得远（> 3 倍行距）且左右两条竖网格线也隔得远（> 3 倍列距）的空洞
   const farY = Math.max(12, py.pitch * 3);
   const farX = Math.max(12, px.pitch * 3);
@@ -160,14 +197,12 @@ export function tableGrid(img: SheetImage): { grid: Uint8Array; fill: Uint8Array
 }
 
 
-function inkMask(img: SheetImage): Mask {
-  const { width: W, height: H, data } = img;
-  const [br, bg, bb] = backgroundOf(img);
-  const ink = new Uint8Array(W * H);
-  for (let p = 0, i = 0; p < W * H; p++, i += 4) {
-    if (data[i + 3] < 32) continue;
-    if (Math.abs(data[i] - br) + Math.abs(data[i + 1] - bg) + Math.abs(data[i + 2] - bb) > INK_DIFF) ink[p] = isColored(data[i], data[i + 1], data[i + 2]) ? 2 : 1;
-  }
+function inkMask(img: SheetImage, [br, bg, bb]: [number, number, number]): Mask {
+  const { width: W, height: H } = img;
+  const ink = classify(img, (r, g, b, a) => {
+    if (a < 32 || Math.abs(r - br) + Math.abs(g - bg) + Math.abs(b - bb) <= INK_DIFF) return 0;
+    return isColored(r, g, b) ? 2 : 1;
+  });
   const g = tableGrid(img);
   let solid = ink;
   if (g) {
@@ -207,20 +242,24 @@ function bands(m: Mask, W: number, r: Rect, axis: 'row' | 'col'): [number, numbe
   const a1 = rowAxis ? r.y1 : r.x1;
   const cross = rowAxis ? r.x1 - r.x0 : r.y1 - r.y0;
   const len = a1 - a0;
-  const empty = new Uint8Array(len);
-  for (let a = a0; a < a1; a++) {
-    let n = 0;
-    let walled = false;
-    const wt = (v: number) => (v === 1 ? 1 : v === 2 ? SAT_WEIGHT : 0);
-    for (let c = 0; c < cross; c++) {
-      const q = rowAxis ? a * W + r.x0 + c : (r.y0 + c) * W + a;
+  // 行、列两个方向都按行遍历（内存连续），每行 / 列各自计数；同一行 / 列里的累加顺序不变
+  const count = new Float64Array(len);
+  const walled = new Uint8Array(len);
+  const words = new Uint32Array(ink.buffer, ink.byteOffset, ink.length >>> 2);
+  for (let y = r.y0; y < r.y1; y++) {
+    for (let q = y * W + r.x0, end = y * W + r.x1; q < end;) {
+      if ((q & 3) === 0 && q + 4 <= end && words[q >>> 2] === 0) { q += 4; continue; }
       const v = ink[q];
-      if (!v) continue;
-      n += wt(v);
-      if (wall[q]) walled = true;
+      if (v) {
+        const a = rowAxis ? y - a0 : q - y * W - a0;
+        count[a] += v === 1 ? 1 : v === 2 ? SAT_WEIGHT : 0;
+        if (wall[q]) walled[a] = 1;
+      }
+      q++;
     }
-    empty[a - a0] = n <= cross * SEAM_RATIO && !walled ? 1 : 0;
   }
+  const empty = new Uint8Array(len);
+  for (let a = 0; a < len; a++) empty[a] = count[a] <= cross * SEAM_RATIO && !walled[a] ? 1 : 0;
   const minRun = m.seamMin ?? Math.max(6, Math.ceil(len * 0.004));
   const seam = new Uint8Array(len);
   for (let i = 0; i < len;) {
@@ -245,13 +284,15 @@ function inkBounds(ink: Uint8Array, W: number, r: Rect): Rect | null {
   let x0 = r.x1, y0 = r.y1, x1 = r.x0 - 1, y1 = r.y0 - 1;
   for (let y = r.y0; y < r.y1; y++) {
     const o = y * W;
-    for (let x = r.x0; x < r.x1; x++) {
-      if (!ink[o + x]) continue;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
-      if (y < y0) y0 = y;
-      if (y > y1) y1 = y;
-    }
+    let l = r.x0;
+    while (l < r.x1 && !ink[o + l]) l++;
+    if (l === r.x1) continue; // 空行
+    let e = r.x1 - 1;
+    while (!ink[o + e]) e--;
+    if (l < x0) x0 = l;
+    if (e > x1) x1 = e;
+    if (y < y0) y0 = y;
+    y1 = y;
   }
   return x1 < x0 ? null : { x0, y0, x1: x1 + 1, y1: y1 + 1 };
 }
@@ -396,35 +437,43 @@ const hueBin = (r: number, g: number, b: number) => {
  * 连线：从框外（缝里）的彩色细线出发，沿同色细线（允许隔 DASH_GAP 的虚线空隙）走进各框里的那部分，
  * 加上贴着它的箭头头部，再外扩 1px 吃掉抗锯齿边（不碰灰黑墨迹）。框里的顶栏、按钮这类整块彩色不会被算进来。
  */
-export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]): Uint8Array {
+export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[], background = backgroundOf(img)): Uint8Array {
   const { width: W, height: H, data } = img;
   const N = W * H;
   const out = new Uint8Array(N);
-  const hrun = new Uint16Array(N);
-  const vrun = new Uint16Array(N);
   // 同色连续长度：颜色和这一段起点差得多就另起一段，压在顶栏上的另一种蓝线因此是细线，顶栏本身仍是整块
-  const near = (a: number, b: number) => Math.abs(data[a * 4] - data[b * 4]) + Math.abs(data[a * 4 + 1] - data[b * 4 + 1]) + Math.abs(data[a * 4 + 2] - data[b * 4 + 2]) <= SAME_COLOR;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W;) {
-      const s0 = y * W + x;
-      if (ink[s0] !== 2) { x++; continue; }
-      let e = x;
-      while (e < W && ink[y * W + e] === 2 && near(s0, y * W + e)) e++;
-      hrun.fill(Math.min(e - x, 65535), s0, y * W + e);
-      x = e;
-    }
+  const cdiff = (a: number, b: number) => Math.abs(data[a * 4] - data[b * 4]) + Math.abs(data[a * 4 + 1] - data[b * 4 + 1]) + Math.abs(data[a * 4 + 2] - data[b * 4 + 2]);
+  const near = (a: number, b: number) => cdiff(a, b) <= SAME_COLOR;
+  const inked = nonZero(ink);
+  const colored = inked.filter((p) => ink[p] === 2);
+  /** 细线：彩色且横或纵方向的同色连续长度 ≤ STROKE */
+  const isThin = new Uint8Array(N);
+  for (let i = 0; i < colored.length;) {
+    const s0 = colored[i], rowEnd = s0 - (s0 % W) + W;
+    let j = i + 1;
+    while (j < colored.length && colored[j] === colored[j - 1] + 1 && colored[j] < rowEnd && near(s0, colored[j])) j++;
+    if (j - i <= STROKE) for (let k = i; k < j; k++) isThin[colored[k]] = 1;
+    i = j;
   }
-  for (let x = 0; x < W; x++) {
-    for (let y = 0; y < H;) {
-      const s0 = y * W + x;
-      if (ink[s0] !== 2) { y++; continue; }
-      let e = y;
-      while (e < H && ink[e * W + x] === 2 && near(s0, e * W + x)) e++;
-      for (let k = y; k < e; k++) vrun[k * W + x] = Math.min(e - y, 65535);
-      y = e;
+  // 纵向同样的分段，按行遍历、每列记当前段的起点和末端
+  const from = new Int32Array(W).fill(-1);
+  const to = new Int32Array(W);
+  const endColumn = (x: number) => { if ((to[x] - from[x]) / W < STROKE) for (let k = from[x]; k <= to[x]; k += W) isThin[k] = 1; };
+  for (const p of colored) {
+    const x = p % W;
+    if (from[x] >= 0) {
+      if (to[x] === p - W && near(from[x], p)) { to[x] = p; continue; }
+      endColumn(x);
     }
+    from[x] = to[x] = p;
   }
-  const thin = (p: number) => ink[p] === 2 && Math.min(hrun[p], vrun[p]) <= STROKE;
+  for (let x = 0; x < W; x++) if (from[x] >= 0) endColumn(x);
+  const thin = (p: number) => isThin[p] === 1;
+  /** 细线像素的下标，和每一行在其中的起点 */
+  const thins = colored.filter(thin);
+  const rowStart = new Int32Array(H + 1);
+  for (const p of thins) rowStart[((p / W) | 0) + 1]++;
+  for (let y = 0; y < H; y++) rowStart[y + 1] += rowStart[y];
   /** 整块彩色（顶栏、按钮底色）：外扩、淡边生长都不进去，被线切开的地方交给补色 */
   const solid = (p: number) => ink[p] === 2 && !thin(p);
   /** 浅色的「灰」：线边的淡蓝 / 淡橙抗锯齿饱和度低，被归成灰墨迹；深色的字和边框不算 */
@@ -432,7 +481,7 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
   const hue = (p: number) => hueBin(data[p * 4], data[p * 4 + 1], data[p * 4 + 2]);
   const sameHue = (a: number, b: number) => { const d = Math.abs(a - b); return d <= 1 || d >= 11; };
 
-  const [br, bgG, bb] = backgroundOf(img);
+  const [br, bgG, bb] = background;
   // 和底色几乎一样的像素（白底、顶栏里的白字和图标）不用擦
   const isBg = (q: number) => Math.abs(data[q * 4] - br) + Math.abs(data[q * 4 + 1] - bgG) + Math.abs(data[q * 4 + 2] - bb) <= 3;
   const inLeaf = new Uint8Array(N);
@@ -441,7 +490,6 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
   // 沿线走：每一步都和出发点（缝里的线芯像素）的颜色比，色差 ≤ LINE_DIFF，或者是同色调更淡的边；
   // 不和上一步比，免得经过抗锯齿的过渡色一路走进压在下面的顶栏
   const chroma = (q: number) => Math.max(data[q * 4], data[q * 4 + 1], data[q * 4 + 2]) - Math.min(data[q * 4], data[q * 4 + 1], data[q * 4 + 2]);
-  const cdiff = (a: number, b: number) => Math.abs(data[a * 4] - data[b * 4]) + Math.abs(data[a * 4 + 1] - data[b * 4 + 1]) + Math.abs(data[a * 4 + 2] - data[b * 4 + 2]);
   /** 两点之间（不含两端）没有彩色内容（底色、黑灰字和表格线都行）：虚线一段段之间的空隙；容 2 个彩色像素（线从顶栏边缘穿出来的那一下）。隔着顶栏这类彩色块不跳 */
   const gapIsBlank = (x0: number, y0: number, x1: number, y1: number) => {
     const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
@@ -487,8 +535,8 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
   // 大图（PDF 高清渲染）里虚线空隙按比例更宽（4800px 宽的图里点划线空隙实测 14–15px）
   const gapR = Math.max(DASH_GAP, Math.round(Math.max(W, H) / 250));
   const stack: number[] = [];
-  for (let p = 0; p < N; p++) {
-    if (inLeaf[p] || !thin(p)) continue;
+  for (const p of thins) {
+    if (inLeaf[p]) continue;
     out[p] = 1;
     if (chroma(p) >= CORE_CHROMA) { refOf[p] = p; stack.push(p); }
   }
@@ -497,8 +545,8 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
     const seen = new Uint8Array(N);
     const minLen = Math.max(DIAG_MIN, Math.max(W, H) * 0.01);
     const comp: number[] = [];
-    for (let p0 = 0; p0 < N; p0++) {
-      if (seen[p0] || out[p0] || !thin(p0) || chroma(p0) < CORE_CHROMA) continue;
+    for (const p0 of thins) {
+      if (seen[p0] || out[p0] || chroma(p0) < CORE_CHROMA) continue;
       comp.length = 0;
       const q0: number[] = [p0];
       seen[p0] = 1;
@@ -538,11 +586,14 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
     for (let dy = -gapR; dy <= gapR; dy++) {
       const y = py + dy;
       if (y < 0 || y >= H) continue;
-      for (let dx = -gapR; dx <= gapR; dx++) {
-        const x = px + dx;
-        if (x < 0 || x >= W) continue;
-        const q = y * W + x;
-        if (out[q] || !thin(q)) continue;
+      // 只看这一行里 px ± gapR 范围内的细线像素（二分找到第一个）
+      const first = y * W + Math.max(0, px - gapR), last = y * W + Math.min(W - 1, px + gapR);
+      let k = rowStart[y];
+      for (let hi = rowStart[y + 1]; k < hi;) { const mid = (k + hi) >> 1; if (thins[mid] < first) k = mid + 1; else hi = mid; }
+      for (; k < rowStart[y + 1] && thins[k] <= last; k++) {
+        const q = thins[k];
+        if (out[q]) continue;
+        const x = q - y * W, dx = x - px;
         if (!sameHue(h0, hue(q))) continue;
         const paler = chroma(q) < c0;
         if (cdiff(q, ref) > LINE_DIFF && !paler) continue;
@@ -560,10 +611,45 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
     }
   }
 
+  /**
+   * 三角形（箭头头部）：沿某个方向，同色横断面从底边起只收窄、按直线收到尖。
+   * 量的是原图的同色像素（含细边和已标的），所以被连线切出来的顶栏碎角量到的仍是整条顶栏；矩形、圆角按钮收不到尖，圆点先变宽或不按直线收。
+   */
+  const pointed = (comp: number[]) => [[1, W], [W, 1]].some(([along, across]) => [1, -1].some((sign) => {
+    const pos = (q: number) => sign * (along === 1 ? q % W : (q / W) | 0);
+    const offset = (q: number) => (along === 1 ? (q / W) | 0 : q % W);
+    const limit = along === 1 ? H : W; // 横断面方向的长度
+    let start = comp[0];
+    for (const q of comp) if (pos(q) < pos(start)) start = q;
+    const same = (q: number) => ink[q] === 2 && cdiff(q, start) <= LINE_DIFF;
+    const widths: number[] = [];
+    let at = start;
+    let lo = offset(start), hi = lo;
+    for (let room = along === 1 ? (sign > 0 ? W - 1 - (start % W) : start % W) : sign > 0 ? H - 1 - ((start / W) | 0) : (start / W) | 0; ; room--) {
+      // 这一层里和上一层相接的那一段
+      let o = lo;
+      while (o <= hi && !same(at + (o - offset(at)) * across)) o++;
+      if (o > hi) break;
+      let a = o, b = o;
+      while (a > 0 && same(at + (a - 1 - offset(at)) * across)) a--;
+      while (b < limit - 1 && same(at + (b + 1 - offset(at)) * across)) b++;
+      const w = b - a + 1;
+      if (widths.length && w > widths[widths.length - 1] + 1) return false;
+      widths.push(w);
+      if (room === 0 || widths.length > HEAD_MAX) break;
+      at += sign * along;
+      lo = a; hi = b;
+    }
+    const n = widths.length, first = widths[0], last = widths[n - 1];
+    if (n < 2 || last > POINT_MAX || first <= 2 * POINT_MAX) return false;
+    const slack = Math.max(2, first * 0.12);
+    return widths.every((w, i) => Math.abs(w - (first + ((last - first) * i) / (n - 1))) <= slack);
+  }));
+
   // 箭头头部：彩色整块的连通域，贴着连线、面积小、不是实心矩形
   const seen = new Uint8Array(N);
-  for (let p = 0; p < N; p++) {
-    if (seen[p] || ink[p] !== 2 || out[p] || thin(p)) continue;
+  for (const p of colored) {
+    if (seen[p] || out[p] || thin(p)) continue;
     const comp: number[] = [];
     let touches = false;
     let headRef = 0;
@@ -589,12 +675,12 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
     // 头和杆同色：整块的平均色要贴近连线颜色；顶栏被线切开的一角颜色不同，不算
     const avg = [0, 1, 2].map((k) => comp.reduce((t, q) => t + data[q * 4 + k], 0) / comp.length);
     if (Math.abs(avg[0] - data[headRef * 4]) + Math.abs(avg[1] - data[headRef * 4 + 1]) + Math.abs(avg[2] - data[headRef * 4 + 2]) > HEAD_DIFF) continue;
-    // 实心矩形不算头；但箭头尖、两翼交汇处会有几像素的小实心块，贴着线时一并擦
-    if (comp.length > TIP_MAX && comp.length / ((x1 - x0 + 1) * (y1 - y0 + 1)) > 0.75) continue;
+    // 实心矩形不算头（三角形的内部块也可能很满，另按轮廓认）；但箭头尖、两翼交汇处会有几像素的小实心块，贴着线时一并擦
+    if (comp.length > TIP_MAX && comp.length / ((x1 - x0 + 1) * (y1 - y0 + 1)) > 0.75 && !pointed(comp)) continue;
     for (const q of comp) out[q] = 1;
   }
   // 外扩 EDGE px：箭头尖、头和杆接缝处、抗锯齿淡边
-  for (let p = 0; p < N; p++) {
+  for (const p of nonZero(out)) {
     if (out[p] !== 1) continue;
     const px = p % W, py = (p - px) / W, h0 = hue(refOf[p] || p);
     for (let dy = -EDGE; dy <= EDGE; dy++) for (let dx = -EDGE; dx <= EDGE; dx++) {
@@ -611,8 +697,7 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
     return mx >= 80 && mx - mn >= 6 && (mx - mn) / mx > 0.04;
   };
-  let front: number[] = [];
-  for (let p = 0; p < N; p++) if (out[p]) front.push(p);
+  let front: number[] = Array.from(nonZero(out));
   for (let step = 0; step < GROW && front.length; step++) {
     const next: number[] = [];
     for (const p of front) {
@@ -631,11 +716,11 @@ export function connectorMask(img: SheetImage, ink: Uint8Array, leaves: Rect[]):
   // 线芯里夹着的深色像素（被归成灰黑墨迹）：八邻里 ≥ 6 个已标，就一并标掉
   for (let pass = 0; pass < 2; pass++) {
     const add: number[] = [];
-    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
-      const p = y * W + x;
-      if (out[p] || !ink[p]) continue;
-      let n = 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && out[p + dy * W + dx]) n++;
+    for (const p of inked) {
+      const x = p % W, y = (p - x) / W;
+      if (out[p] || x < 1 || y < 1 || x >= W - 1 || y >= H - 1) continue;
+      const u = p - W, d = p + W; // 八邻里已标的个数
+      const n = +!!out[u - 1] + +!!out[u] + +!!out[u + 1] + +!!out[p - 1] + +!!out[p + 1] + +!!out[d - 1] + +!!out[d] + +!!out[d + 1];
       if (n >= 6) add.push(p);
     }
     for (const p of add) out[p] = 2;
@@ -664,8 +749,7 @@ export function inpaint(img: SheetImage, mask: Uint8Array, bg?: [number, number,
   };
   const diff = (a: number[], b: number[]) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
   const isInk = (c: number[]) => Math.abs(c[0] - br) + Math.abs(c[1] - bgG) + Math.abs(c[2] - bb) > INK_DIFF;
-  for (let p = 0; p < W * H; p++) {
-    if (!mask[p]) continue;
+  for (const p of nonZero(mask.subarray(0, W * H))) {
     const x = p % W, y = (p - x) / W;
     let best: { score: number; c: number[] } | null = null;
     let near: { d: number; c: number[] } | null = null;
@@ -690,7 +774,8 @@ export function inpaint(img: SheetImage, mask: Uint8Array, bg?: [number, number,
 export function splitSheet(img: SheetImage): SplitResult {
   const { width: W, height: H } = img;
   if (W <= 0 || H <= 0) return { boxes: [] };
-  const mask = inkMask(img);
+  const bg = backgroundOf(img);
+  const mask = inkMask(img, bg);
   const ink = mask.ink;
   const leaves: Rect[] = [];
   const walk = (r: Rect, axis: 'row' | 'col', depth: number, stalled: boolean) => {
@@ -707,9 +792,11 @@ export function splitSheet(img: SheetImage): SplitResult {
   };
   walk({ x0: 0, y0: 0, x1: W, y1: H }, 'row', 0, false);
 
-  const connectors = connectorMask(img, ink, leaves);
-  const clean = ink.map((v, p) => (connectors[p] ? 0 : v));
-  const cleanSolid = mask.solid === ink ? clean : mask.solid.map((v, p) => (connectors[p] ? 0 : v));
+  const connectors = connectorMask(img, ink, leaves, bg);
+  const erased = nonZero(connectors);
+  const erase = (m: Uint8Array) => { const c = m.slice(); for (const p of erased) c[p] = 0; return c; };
+  const clean = erase(ink);
+  const cleanSolid = mask.solid === ink ? clean : erase(mask.solid);
   const rects: Rect[] = [];
   for (const l of leaves) {
     const b = inkBounds(cleanSolid, W, l);
@@ -725,5 +812,5 @@ export function splitSheet(img: SheetImage): SplitResult {
     return { ...raw[i], kind: hasColorBar(img, b) || hasNavRow(img, clean, b) ? 'page' : 'note' };
   });
   attachAll(boxes);
-  return { boxes, connectors, bg: backgroundOf(img) };
+  return { boxes, connectors, bg };
 }

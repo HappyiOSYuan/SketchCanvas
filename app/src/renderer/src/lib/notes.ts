@@ -5,11 +5,9 @@ import type { Note } from '../../../../../spec-core/src/types';
 import type { Screen, Spec } from '../../../shared/api';
 import { splitNoteText } from './noteSplit';
 import type { OcrLine } from './noteSplit';
+import { arr, isObj } from './guards';
 
 export type { Note };
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
 export const notesOf = (spec: Spec): Note[] => arr<Note>(spec?.module?.notes).filter(isObj) as Note[];
 

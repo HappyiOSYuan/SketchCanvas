@@ -1,6 +1,6 @@
 import type { SpecPatch, YamlPath } from '../../../main/saveSpec';
 import { newScreen } from '../../../../../spec-core/src/defaults';
-import type { ApiRef, Link, Screen, Spec } from '../../../shared/api';
+import type { Link, Screen, Spec } from '../../../shared/api';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
@@ -112,7 +112,7 @@ export function blankScreen(id: string): Screen {
   return s;
 }
 
-/** 页面改 id：同步 links 的 from / to、entries.to、flows.screens、interrupts 的 then.to、open.blocks。 */
+/** 页面改 id：同步 links 的 from / to、entries.to、variant_of、open.blocks、flows 的 screens / state.show_on / interrupts.then.to、说明条目的 screens / lands。 */
 export function renameScreenPatches(spec: Spec, oldId: string, newId: string, draft?: { from: string; to: string }): SpecPatch[] {
   const out: SpecPatch[] = [];
   const si = screenIndex(spec, oldId);
@@ -127,9 +127,19 @@ export function renameScreenPatches(spec: Spec, oldId: string, newId: string, dr
   arr<{ to?: string }>(spec.module?.entries).forEach((e, i) => {
     if (isObj(e) && e.to === oldId) out.push({ path: ['module', 'entries', i, 'to'], value: newId });
   });
-  arr<{ screens?: string[]; interrupts?: { then?: { to?: string } }[] }>(spec.flows).forEach((f, fi) => {
+  arr<unknown>(spec.module?.notes).forEach((n, ni) => {
+    if (!isObj(n)) return;
+    if (Array.isArray(n.screens) && n.screens.includes(oldId)) out.push({ path: ['module', 'notes', ni, 'screens'], value: n.screens.map((x) => (x === oldId ? newId : x)) });
+    arr(n.lands).forEach((l, li) => {
+      if (isObj(l) && l.screen === oldId) out.push({ path: ['module', 'notes', ni, 'lands', li, 'screen'], value: newId });
+    });
+  });
+  arr<{ screens?: string[]; state?: { show_on?: string }[]; interrupts?: { then?: { to?: string } }[] }>(spec.flows).forEach((f, fi) => {
     if (!isObj(f)) return;
     if (Array.isArray(f.screens) && f.screens.includes(oldId)) out.push({ path: ['flows', fi, 'screens'], value: f.screens.map((x) => (x === oldId ? newId : x)) });
+    arr<{ show_on?: string }>(f.state).forEach((st, k) => {
+      if (isObj(st) && st.show_on === oldId) out.push({ path: ['flows', fi, 'state', k, 'show_on'], value: newId });
+    });
     arr<{ then?: { to?: string } }>(f.interrupts).forEach((it, ii) => {
       if (isObj(it) && isObj(it.then) && it.then.to === oldId) out.push({ path: ['flows', fi, 'interrupts', ii, 'then', 'to'], value: newId });
     });
@@ -159,7 +169,10 @@ export function removeScreenInfo(spec: Spec, id: string): RemoveInfo {
   };
 }
 
-/** 删页面：连同它出入的连线、指向它的入口、flows 里的成员关系一起删；主页面的展示页一并删。草稿图文件不动。 */
+/**
+ * 删页面：连同它出入的连线、指向它的入口、flows 里的成员关系和 show_on、说明条目的归属、别页 open.blocks 里的它一起删；
+ * 主页面的展示页一并删。草稿图文件不动。interrupts 的 then.to 保留：S01 会报错，让用户决定改到哪。
+ */
 export function removeScreenPatches(spec: Spec, id: string): SpecPatch[] {
   const si = screenIndex(spec, id);
   if (si < 0) return [];
@@ -169,8 +182,30 @@ export function removeScreenPatches(spec: Spec, id: string): SpecPatch[] {
   out.push(...removeIndices(spec, ['links'], linkIdx));
   const entryIdx = arr<{ to?: string }>(spec.module?.entries).flatMap((e, i) => (isObj(e) && typeof e.to === 'string' && ids.has(e.to) ? [i] : []));
   out.push(...removeIndices(spec, ['module', 'entries'], entryIdx));
-  arr<{ screens?: string[] }>(spec.flows).forEach((f, fi) => {
-    if (isObj(f) && Array.isArray(f.screens) && f.screens.some((x) => ids.has(x))) out.push({ path: ['flows', fi, 'screens'], value: f.screens.filter((x) => !ids.has(x)) });
+  const gone = (x: unknown) => typeof x === 'string' && ids.has(x);
+  arr<{ screens?: string[]; state?: { show_on?: string }[] }>(spec.flows).forEach((f, fi) => {
+    if (!isObj(f)) return;
+    if (Array.isArray(f.screens) && f.screens.some(gone)) out.push({ path: ['flows', fi, 'screens'], value: f.screens.filter((x) => !gone(x)) });
+    arr<{ show_on?: string }>(f.state).forEach((st, k) => {
+      if (isObj(st) && gone(st.show_on)) out.push({ op: 'delete', path: ['flows', fi, 'state', k, 'show_on'] });
+    });
+  });
+  arr<unknown>(spec.module?.notes).forEach((n, ni) => {
+    if (!isObj(n)) return;
+    if (Array.isArray(n.screens) && n.screens.some(gone)) out.push({ path: ['module', 'notes', ni, 'screens'], value: n.screens.filter((x) => !gone(x)) });
+    const lands = arr(n.lands).flatMap((l, li) => (isObj(l) && gone(l.screen) ? [li] : []));
+    out.push(...removeIndices(spec, ['module', 'notes', ni, 'lands'], lands));
+  });
+  arr<Screen>(spec.screens).forEach((s, i) => {
+    if (!isObj(s) || gone(s.id)) return;
+    arr<{ blocks?: string[] | string }>(s.open).forEach((o, oi) => {
+      if (!isObj(o)) return;
+      const list = Array.isArray(o.blocks) ? o.blocks : [o.blocks];
+      if (!list.some(gone)) return;
+      const rest = list.filter((x) => !gone(x));
+      const path = ['screens', i, 'open', oi, 'blocks'];
+      out.push(rest.length ? { path, value: rest } : { op: 'delete', path });
+    });
   });
   out.push(...removeIndices(spec, ['screens'], [...ids].map((x) => screenIndex(spec, x))));
   return out;
@@ -237,19 +272,7 @@ export function addOverviewPatches(spec: Spec, rel: string): SpecPatch[] {
   return appendTo(spec, ['module', 'overviews'], rel);
 }
 
-/** 加接口：apis 缺失或写成 none 时重建成列表；ref 文档没编号就不写。 */
-export function addApiPatches(spec: Spec, id: string, api: { ref?: string; endpoint: string }): SpecPatch[] {
-  const i = screenIndex(spec, id);
-  if (i < 0) return [];
-  const item: Record<string, unknown> = {};
-  if (api.ref) item.ref = api.ref;
-  item.endpoint = api.endpoint;
-  const cur = spec.screens[i].apis;
-  if (Array.isArray(cur) && cur.length) return [{ path: ['screens', i, 'apis', cur.length], value: item }];
-  return setPath(spec, ['screens', i, 'apis'], [item]);
-}
-
-/** 一次加多个接口（一步撤销），按给定顺序追加。 */
+/** 加接口（可一次多个，一步撤销），按给定顺序追加；apis 缺失或写成 none 时重建成列表；ref 文档没编号就不写。 */
 export function addApisPatches(spec: Spec, id: string, apis: { ref?: string; endpoint: string }[]): SpecPatch[] {
   const i = screenIndex(spec, id);
   if (i < 0 || !apis.length) return [];
@@ -271,17 +294,6 @@ export function removeApiPatches(spec: Spec, id: string, ai: number): SpecPatch[
   const cur = spec.screens[i].apis;
   if (!Array.isArray(cur)) return [];
   return cur.length <= 1 ? [{ op: 'delete', path: ['screens', i, 'apis'] }] : removeIndices(spec, ['screens', i, 'apis'], [ai]);
-}
-
-export function apiSet(spec: Spec, id: string, ai: number, key: string, value: unknown): SpecPatch[] {
-  return screenSet(spec, id, ['apis', ai, key], value);
-}
-
-export type ApiItem = ApiRef;
-
-/** 声明 / 取消分支字段。values 为空数组 = 取文档里列出的（写成字符串）。 */
-export function branchesValue(list: (string | { field: string; values: string[] })[]): unknown {
-  return list.length ? list : undefined;
 }
 
 /** 「确认默认」：去掉「默认：」前缀，其余原样保留。 */

@@ -3,8 +3,8 @@ import { parse } from 'yaml';
 import { newScreen } from '../../../../spec-core/src/defaults';
 import type { SpecPatch } from '../../main/saveSpec';
 import type { MenuAction } from '../../shared/api';
-import { saveSpec } from '../../main/saveSpec';
-import type { ApiDoc, ApiDocChange, ApiRef, CanvasFile, Finding, GateChecks, Link, PackageData, ParseErrorInfo, Screen, Spec, TestsResult } from '../../shared/api';
+import { saveSpecWithData } from '../../main/saveSpec';
+import type { ApiDoc, ApiDocChange, CanvasFile, Finding, GateChecks, Link, PackageData, ParseErrorInfo, Screen, Spec, TestsResult } from '../../shared/api';
 import { decideExternal } from './lib/externalChange';
 import { noteIdOfFinding, parseS04, whenFor } from './lib/findings';
 import { addNotesPatches, entriesFromImage, notesOf, renameNoteMarkPatches, unrecognizedAttachments } from './lib/notes';
@@ -141,18 +141,20 @@ export const screenIds = computed(() => screens.value.map((s) => s.id));
 export const links = computed<Link[]>(() => (Array.isArray(store.spec.links) ? store.spec.links : []));
 export const readiness = computed(() => (store.checks ? summarizeReadiness(store.checks, screenIds.value) : null));
 
+const asSpec = (js: unknown) => (typeof js === 'object' && js !== null ? js : {}) as Spec;
+
 function parseSpec(text: string): Spec {
   try {
-    const js = parse(text) as unknown;
-    return (typeof js === 'object' && js !== null ? js : {}) as Spec;
+    return asSpec(parse(text));
   } catch {
     return store.spec;
   }
 }
 
-function applyText(text: string) {
+/** data = saveSpec 写回时已经解析好的对象（有就不再解析一遍） */
+function applyText(text: string, data?: unknown) {
   store.specText = text;
-  store.spec = parseSpec(text);
+  store.spec = data === undefined ? parseSpec(text) : asSpec(data);
   store.rev++;
 }
 
@@ -285,15 +287,16 @@ export interface CommitOpts { coalesce?: string; files?: FileMove[]; positions?:
 export function commit(label: string, patches: SpecPatch[], opts: CommitOpts = {}): boolean {
   if (!patches.length && !opts.positions && !opts.files) return false;
   const before = snap();
-  let text = store.specText;
+  let next: ReturnType<typeof saveSpecWithData>;
+  // 写出的文本解析不了、或和预期不一致时 saveSpec 会抛错：不改内存、不进历史
   try {
-    text = saveSpec(text, patches);
+    next = saveSpecWithData(store.specText, patches);
   } catch (e) {
     flash(`这处修改写不进 spec：${(e as Error).message}`);
     return false;
   }
   if (opts.positions) store.positions = { ...store.positions, ...opts.positions };
-  if (text !== store.specText) applyText(text);
+  if (next.text !== store.specText) applyText(next.text, next.data);
   else if (!opts.positions && !opts.files) return false;
   history.push({ label, before, after: snap(), key: opts.coalesce, files: opts.files, t: Date.now() });
   syncHistoryCounts();
@@ -668,7 +671,6 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
   const rowTop = rowH.map((_, r) => rowH.slice(0, r).reduce((a, h) => a + h + GAP_Y, 0));
   const totalH = rowH.reduce((a, h) => a + h, 0) + (rowH.length - 1) * GAP_Y;
   const nCols = colRank.size;
-  const nRows = rowRank.size;
   const anchor = existing.length
     ? { x: Math.max(...existing.map((p) => p.x)) + PAGE_W + GAP_X, y: Math.min(...existing.map((p) => p.y)) }
     : { x: input.center.x - (nCols * PAGE_W + (nCols - 1) * GAP_X) / 2, y: input.center.y - totalH / 2 };
@@ -887,7 +889,10 @@ export async function renameScreen(oldId: string, rawNext: string): Promise<stri
   }
   const pos = store.positions[oldId];
   const ok = commit(`${oldId} 改名为 ${next}`, renameScreenPatches(store.spec, oldId, next, draft), { files: files.length ? files : undefined });
-  if (!ok) return '没能写入 spec';
+  if (!ok) {
+    await moveFiles(files, true); // 写不进去：刚改名的草稿图改回来
+    return '没能写入 spec';
+  }
   if (pos) {
     const p = { ...store.positions };
     p[next] = pos;
@@ -910,7 +915,7 @@ export function deleteScreen(id: string, force = false) {
     const p = { ...store.positions };
     const before = snap();
     for (const g of group) delete p[g];
-    commit(`删除页面 ${id}`, removeScreenPatches(store.spec, id), { positions: undefined });
+    if (!commit(`删除页面 ${id}`, removeScreenPatches(store.spec, id))) return;
     store.positions = p;
     const last = history.undoStack[history.undoStack.length - 1];
     if (last) { last.before = before; last.after = snap(); }
@@ -1045,9 +1050,6 @@ export function appendPath(label: string, listPath: YamlPath, item: unknown) {
 export function removePathAt(label: string, listPath: YamlPath, index: number) {
   commit(label, removeIndices(store.spec, listPath, [index]));
 }
-export function clearPath(label: string, path: YamlPath) {
-  commit(label, delPath(store.spec, path));
-}
 
 // ---------- 连线 ----------
 
@@ -1136,7 +1138,5 @@ export function focusFinding(f: Finding) {
   openSheet(sid, 'basic', 'basic-first');
   requestReveal([sid]);
 }
-
-export const apiOfScreen = (s: Screen | undefined): ApiRef[] => (s && Array.isArray(s.apis) ? (s.apis as ApiRef[]) : []);
 
 export { screenIndex };

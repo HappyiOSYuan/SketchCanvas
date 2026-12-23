@@ -1,5 +1,7 @@
 import { resolve } from 'node:path';
 import { findEntry, valuesOf } from './apidoc.js';
+import { arr, isObj, jsonSafe } from './util.js';
+import type { Obj } from './util.js';
 import type { ApiDoc } from './apidoc.js';
 import { parseWhen } from './check.js';
 import { expandHome } from './load.js';
@@ -169,8 +171,6 @@ function notesOverview(spec: Spec): string[] {
   out.push('');
   return out;
 }
-
-function arr<T>(v: unknown): T[] { return Array.isArray(v) ? (v as T[]) : []; }
 
 function apis(s: Screen): ApiRef[] { return Array.isArray(s.apis) ? s.apis : []; }
 
@@ -447,7 +447,55 @@ function screenMd(spec: Spec, s: Screen, ctx: PlanContext): string {
   return out.join('\n');
 }
 
-export function buildPlan(spec: Spec, ctx: PlanContext = {}): Plan {
+const objs = (v: unknown): Obj[] => arr(v).filter(isObj);
+const strs = (v: unknown): string[] => arr(v).filter((x): x is string => typeof x === 'string');
+const textOr = <T>(v: unknown, other: T): string | T => (typeof v === 'string' ? v : other);
+
+/** 把任意形状的 spec 收拾成生成计划时能安全读取的样子；格式正确的内容原样保留。 */
+export function planInput(input: unknown): Spec {
+  const safe = jsonSafe(input);
+  const sp: Obj = isObj(safe) ? safe : {};
+  const m: Obj = isObj(sp.module) ? sp.module : {};
+  const api = (a: Obj) => ({
+    ...a,
+    ignore: objs(a.ignore),
+    branches: arr(a.branches).filter((b) => typeof b === 'string' || isObj(b)).map((b) => (isObj(b) ? { ...b, values: Array.isArray(b.values) ? b.values : undefined } : b)),
+  });
+  const screen = (s: Obj) => ({
+    ...s,
+    apis: Array.isArray(s.apis) ? objs(s.apis).map(api) : s.apis,
+    dir: textOr(s.dir, undefined),
+    draft: textOr(s.draft, undefined),
+    attachments: strs(s.attachments),
+    inputs: objs(s.inputs),
+    messages: objs(s.messages),
+    display: objs(s.display),
+    calc: objs(s.calc),
+    open: objs(s.open),
+    tests_skip: objs(s.tests_skip),
+  });
+  return {
+    ...sp,
+    module: {
+      ...m,
+      name: textOr(m.name, String(m.name ?? '')),
+      repo: textOr(m.repo, ''),
+      dir: textOr(m.dir, ''),
+      prefix: textOr(m.prefix, String(m.prefix ?? '')),
+      overviews: strs(m.overviews),
+      entries: objs(m.entries),
+      tests_skip: objs(m.tests_skip),
+      notes: objs(m.notes).map((n) => ({ ...n, image: textOr(n.image, undefined) })),
+    },
+    screens: objs(sp.screens).map(screen),
+    links: objs(sp.links),
+    flows: objs(sp.flows).map((f) => ({ ...f, state: objs(f.state), interrupts: objs(f.interrupts), exit: objs(f.exit) })),
+    decisions: objs(sp.decisions),
+  } as unknown as Spec;
+}
+
+export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
+  const spec = planInput(input);
   const m = spec.module;
   const existing = new Set(ctx.existing ?? []);
   const errors = ctx.errors ?? 0;

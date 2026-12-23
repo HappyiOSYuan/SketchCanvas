@@ -8,7 +8,7 @@ import { saveSpec } from '../src/main/saveSpec';
 import type { SpecPatch } from '../src/main/saveSpec';
 import type { Spec } from '../src/shared/api';
 import {
-  addApiPatches, addApisPatches, addAttachmentPatches, blankScreen, addLinkPatches, addOverviewPatches, removeAttachmentPatches, addScreenPatches, appendTo, cleanLink, confirmAllPatches, removeApiPatches, removeIndices, removeLinkPatches,
+  addApisPatches, addAttachmentPatches, blankScreen, addLinkPatches, addOverviewPatches, removeAttachmentPatches, addScreenPatches, appendTo, cleanLink, confirmAllPatches, removeApiPatches, removeIndices, removeLinkPatches,
   removeScreenInfo, removeScreenPatches, renameScreenPatches, replaceLinkPatches, screenDel, screenSet, setPath, uniqueId,
   clearVariantPatches, setVariantPatches, variantIdFor, variantIdsOf, isVariant, removalGroup,
 } from '../src/renderer/src/lib/specEdit';
@@ -151,11 +151,11 @@ describe('页面字段写入', () => {
 describe('接口与 branches 写出的 YAML 形状', () => {
   const base = 'screens:\n  - id: A\n    kind: form\n  - id: B\n    kind: form\n    apis: none\n';
   it('加接口：apis 缺失 / 写成 none 时新建列表；ref 文档没编号就不写', () => {
-    let t = run(base, addApiPatches(P(base), 'A', { endpoint: 'getItemDetail.do' }));
+    let t = run(base, addApisPatches(P(base), 'A', [{ endpoint: 'getItemDetail.do' }]));
     expect(P(t).screens[0].apis).toEqual([{ endpoint: 'getItemDetail.do' }]);
-    t = run(t, addApiPatches(P(t), 'A', { ref: '13', endpoint: 'judge.do' }));
+    t = run(t, addApisPatches(P(t), 'A', [{ ref: '13', endpoint: 'judge.do' }]));
     expect(P(t).screens[0].apis).toEqual([{ endpoint: 'getItemDetail.do' }, { ref: '13', endpoint: 'judge.do' }]);
-    const t2 = run(base, addApiPatches(P(base), 'B', { ref: '2', endpoint: 'x.do' }));
+    const t2 = run(base, addApisPatches(P(base), 'B', [{ ref: '2', endpoint: 'x.do' }]));
     expect(P(t2).screens[1].apis).toEqual([{ ref: '2', endpoint: 'x.do' }]);
   });
   it('批量加接口：一次加多个、按顺序追加；apis 为 none 时新建', () => {
@@ -167,15 +167,15 @@ describe('接口与 branches 写出的 YAML 形状', () => {
     expect(addApisPatches(P(base), 'A', [])).toEqual([]);
   });
   it('去掉接口：删光时连 apis 键一起删（让 S02 继续提醒）', () => {
-    let t = run(base, addApiPatches(P(base), 'A', { endpoint: 'a.do' }));
-    t = run(t, addApiPatches(P(t), 'A', { endpoint: 'b.do' }));
+    let t = run(base, addApisPatches(P(base), 'A', [{ endpoint: 'a.do' }]));
+    t = run(t, addApisPatches(P(t), 'A', [{ endpoint: 'b.do' }]));
     t = run(t, removeApiPatches(P(t), 'A', 0));
     expect(P(t).screens[0].apis).toEqual([{ endpoint: 'b.do' }]);
     t = run(t, removeApiPatches(P(t), 'A', 0));
     expect('apis' in P(t).screens[0]).toBe(false);
   });
   it('branches：文档列了取值写字符串；没列写 { field, values }', () => {
-    let t = run(base, addApiPatches(P(base), 'A', { ref: '13', endpoint: 'judge.do' }));
+    let t = run(base, addApisPatches(P(base), 'A', [{ ref: '13', endpoint: 'judge.do' }]));
     t = run(t, screenSet(P(t), 'A', ['apis', 0, 'branches'], ['page']));
     expect(P(t).screens[0].apis).toEqual([{ ref: '13', endpoint: 'judge.do', branches: ['page'] }]);
     t = run(t, screenSet(P(t), 'A', ['apis', 0, 'branches'], ['page', { field: 'status', values: [] }]));
@@ -183,7 +183,7 @@ describe('接口与 branches 写出的 YAML 形状', () => {
     expect((P(t).screens[0].apis as { branches: unknown[] }[])[0].branches).toEqual(['page', { field: 'status', values: ['1', '2'] }]);
   });
   it('忽略取值：追加 { value, field, reason }，改原因只动 reason', () => {
-    let t = run(base, addApiPatches(P(base), 'A', { endpoint: 'judge.do' }));
+    let t = run(base, addApisPatches(P(base), 'A', [{ endpoint: 'judge.do' }]));
     t = run(t, screenSet(P(t), 'A', ['apis', 0, 'ignore'], [{ value: 'BF39', reason: '' }]));
     t = run(t, screenSet(P(t), 'A', ['apis', 0, 'ignore', 0, 'reason'], '只能从 MixingList 点进（用户 2026-12-11）'));
     expect((P(t).screens[0].apis as { ignore: unknown[] }[])[0].ignore).toEqual([{ value: 'BF39', reason: '只能从 MixingList 点进（用户 2026-12-11）' }]);

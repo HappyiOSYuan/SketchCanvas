@@ -4,6 +4,7 @@ import { ACTIONS, COMPONENTS } from '../../../../../spec-core/src/types';
 import type { Flow } from '../../../shared/api';
 import { appendPath, editPath, editPathList, editPathText, removePathAt, screenIds, store } from '../store';
 import Icon from './Icon.vue';
+import { arr } from '../lib/guards';
 
 const closeBtn = ref<HTMLButtonElement | null>(null);
 onMounted(() => closeBtn.value?.focus());
@@ -17,7 +18,6 @@ const base = computed(() => ['flows', fi.value] as (string | number)[]);
 const newFlow = ref<{ id: string; name: string } | null>(null);
 const endpoints = computed(() => [...new Set((store.apiDoc?.entries ?? []).map((e) => e.endpointName))]);
 
-const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
 const listText = (v: unknown) => arr<unknown>(v).map(String).join('、');
 const states = computed(() => arr<{ key?: string; start?: string; show_on?: string; rule?: string }>(flow.value?.state));

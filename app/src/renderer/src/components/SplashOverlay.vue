@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { SPLASH, splashLifetime } from '../lib/splash';
 import type { SplashMode } from '../lib/splash';
 

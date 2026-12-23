@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseDocument } from 'yaml';
-import { buildCheckContext, checkSpec, checkSpecFileGates, diffApiDocs, GATES, readApiDocLock, writeApiDocLock } from '../../../spec-core/src/index';
-import { expandHome, resolveSource } from '../../../spec-core/src/load';
-import { parseApiDoc } from '../../../spec-core/src/apidoc';
+import { buildCheckContext, checkGates, checkSpecFileGates, diffApiDocs, readApiDocLock, writeApiDocLock } from '../../../spec-core/src/index';
+import { expandHome, readApiDocCached, resolveSource } from '../../../spec-core/src/load';
+import { isObj } from '../../../spec-core/src/util';
 import type { ApiDoc } from '../../../spec-core/src/apidoc';
 import { filterSections, parseTests } from '../../../spec-core/src/tests';
-import type { ApiDocDiff, ApiDocResult, GateChecks, OpenResult, PackageData, ParseErrorInfo, Spec, TestsResult, TextCheck } from '../shared/api';
+import type { ApiDocDiff, ApiDocResult, OpenResult, PackageData, ParseErrorInfo, Spec, TestsResult, TextCheck } from '../shared/api';
 import { readCanvas } from './canvas';
 
 const REASONS: Record<string, string> = {
@@ -23,8 +23,6 @@ const REASONS: Record<string, string> = {
   BAD_ALIAS: '别名引用不合法',
   UNRESOLVED_ALIAS: '别名没有对应的锚点',
 };
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export function describeParseError(dir: string, text: string, err: { code?: string; message: string; linePos?: { line: number; col: number }[] }): ParseErrorInfo {
   const pos = err.linePos?.[0];
@@ -85,8 +83,7 @@ export function checkText(dirIn: string, text: string): TextCheck | null {
   if (doc.errors.length) return null;
   const raw = doc.toJS() as unknown;
   const ctx = buildCheckContext(raw, dir, classMemo);
-  const checks = {} as GateChecks;
-  for (const g of GATES) checks[g] = checkSpec(raw, ctx, { gate: g });
+  const checks = checkGates(raw, ctx);
   const spec = (isObj(raw) ? raw : {}) as unknown as Spec;
   return { checks, draftMissing: draftMissingOf(dir, spec.screens) };
 }
@@ -98,7 +95,7 @@ export function loadApiDoc(dirIn: string, repo: string, apiDoc: string): ApiDocR
   const p = resolveSource(apiDoc, dir, repo || undefined);
   if (!existsSync(p)) return { state: 'missing', path: p, doc: null };
   try {
-    return { state: 'ok', path: p, doc: parseApiDoc(readFileSync(p, 'utf8')) };
+    return { state: 'ok', path: p, doc: readApiDocCached(p).doc };
   } catch {
     return { state: 'missing', path: p, doc: null };
   }
@@ -123,8 +120,8 @@ function readApiDocFile(dirIn: string, repo: string, source: string): { path: st
   const p = resolveSource(source, dir, repo || undefined);
   if (!source.trim() || !existsSync(p)) return { path: p };
   try {
-    const text = readFileSync(p, 'utf8');
-    return { path: p, text, doc: parseApiDoc(text) };
+    const { text, doc } = readApiDocCached(p);
+    return { path: p, text, doc };
   } catch {
     return { path: p };
   }

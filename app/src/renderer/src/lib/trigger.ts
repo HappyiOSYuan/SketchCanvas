@@ -41,8 +41,10 @@ export function parseTrigger(trigger: string): TriggerParts {
   else if (s === '行点击') parts = { kind: 'row', name: '' };
   else if ((m = /^导航栏「([^「」]+)」$/.exec(s))) parts = { kind: 'navbar', name: m[1] };
   else if ((m = /^「([^「」]+)」$/.exec(s))) parts = { kind: 'button', name: m[1] };
-  else if ((m = /^点(?!击)(.+)$/.exec(s))) parts = { kind: 'row', name: m[1] };
+  // 「…失焦」要排在「点…」前面：输入框名可能以「点」开头（如「点数失焦」）。
+  // 格式本身有歧义：行描述以「失焦」结尾时（「点x失焦」）会认成失焦；字符串逐字不变，只是表单里归类不同。
   else if ((m = /^([^「」或+]+)失焦$/.exec(s))) parts = { kind: 'blur', name: m[1] };
+  else if ((m = /^点(?!击)(.+)$/.exec(s))) parts = { kind: 'row', name: m[1] };
   // 保险：格式化回来必须逐字相同，否则当自定义
   if (parts && formatTrigger(parts.kind, parts.name, parts.rowPart) === s) return parts;
   return custom;

@@ -1,14 +1,11 @@
 import type { Note, Spec } from './types.js';
-
-type Obj = Record<string, any>;
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const arr = <T = any>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
-const str = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+import { arr, isObj, str } from './util.js';
+import type { Obj } from './util.js';
 
 /** 文档页面编号：1-3 个大写字母 + 1-3 位数字（A12、B12、C34）；T26 这类测试编号不算 */
 export function extractPageCodes(text: string): string[] {
   const out: string[] = [];
-  for (const m of String(text ?? '').matchAll(/\b[A-Z]{1,3}\d{1,3}\b/g)) {
+  for (const m of (typeof text === 'string' ? text : '').matchAll(/\b[A-Z]{1,3}\d{1,3}\b/g)) {
     if (/^T\d+$/.test(m[0]) || out.includes(m[0])) continue;
     out.push(m[0]);
   }
@@ -59,8 +56,8 @@ function collectMarks(spec: Spec): { id: string; ref: NoteMarkRef }[] {
   const add = (mark: unknown, where: string, screen?: string) => {
     for (const id of markIds(mark)) out.push({ id, ref: { where, ...(screen ? { screen } : {}) } });
   };
-  arr<Obj>(spec.links).forEach((l, i) => { if (isObj(l)) add(l.note, `links[${i}]`, typeof l.from === 'string' ? l.from : undefined); });
-  arr<Obj>(spec.screens).forEach((s, si) => {
+  arr<Obj>(spec?.links).forEach((l, i) => { if (isObj(l)) add(l.note, `links[${i}]`, typeof l.from === 'string' ? l.from : undefined); });
+  arr<Obj>(spec?.screens).forEach((s, si) => {
     if (!isObj(s)) return;
     const sid = typeof s.id === 'string' ? s.id : undefined;
     const base = `screens[${si}]`;
@@ -68,7 +65,7 @@ function collectMarks(spec: Spec): { id: string; ref: NoteMarkRef }[] {
       arr<Obj>(s[k]).forEach((x, i) => { if (isObj(x)) add(x.note, `${base}.${k}[${i}]`, sid); });
     }
   });
-  arr<Obj>(spec.flows).forEach((f, fi) => {
+  arr<Obj>(spec?.flows).forEach((f, fi) => {
     if (!isObj(f)) return;
     const first = arr<string>(f.screens)[0];
     for (const k of ['state', 'interrupts']) {
@@ -95,7 +92,7 @@ export function analyzeNotes(spec: Spec): NotesAnalysis {
     const auto: { code: string; screen: string }[] = [];
     const unmatched: string[] = [];
     if (!skipped) {
-      for (const code of extractPageCodes(String(note.text ?? ''))) {
+      for (const code of extractPageCodes(typeof note.text === 'string' ? note.text : '')) {
         const sc = byCode.get(code);
         if (sc) auto.push({ code, screen: sc }); else unmatched.push(code);
       }
