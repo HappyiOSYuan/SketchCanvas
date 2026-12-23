@@ -1,5 +1,7 @@
 import { Document, Scalar, isMap, isNode, isScalar, isSeq, parse as parseYaml, parseDocument, visit } from 'yaml';
 import type { Pair, YAMLMap, YAMLSeq } from 'yaml';
+// 这个文件主要在渲染端执行（store 引用），语言跟着所在进程走
+import { tShared as t } from '../shared/i18n';
 
 /**
  * spec.yaml 往返写回。
@@ -33,7 +35,7 @@ let cache: { text: string; doc: Document.Parsed } | null = null;
 function load(text: string): Document.Parsed {
   if (cache?.text === text) return cache.doc;
   const doc = parseDocument(text, { keepSourceTokens: true, logLevel: 'error' });
-  if (doc.errors.length) throw new SpecSaveError(`spec.yaml 无法解析，不能写回：${doc.errors[0].message.split('\n')[0]}`);
+  if (doc.errors.length) throw new SpecSaveError(t('spec.yaml 无法解析，不能写回：{reason}', { reason: doc.errors[0].message.split('\n')[0] }));
   cache = { text, doc };
   return doc;
 }
@@ -45,7 +47,7 @@ const put = (o: object, k: string | number, v: unknown) => Object.defineProperty
 function clone(v: unknown, seen: Set<unknown> = new Set()): unknown {
   if (v === undefined) return null;
   if (!Array.isArray(v) && !isPlain(v)) return v;
-  if (seen.has(v)) throw new SpecSaveError('spec.yaml 里有自引用的锚点，不能写回');
+  if (seen.has(v)) throw new SpecSaveError(t('spec.yaml 里有自引用的锚点，不能写回'));
   seen.add(v);
   let out: unknown;
   if (Array.isArray(v)) out = v.map((x) => clone(x, seen));
@@ -130,7 +132,7 @@ function nextLine(t: string, i: number): number {
 const eolOf = (t: string) => (t.includes('\r\n') ? '\r\n' : '\n');
 const blankLine = (t: string, from: number, to: number) => /^[ \t\r]*$/.test(t.slice(from, to));
 
-const unsupported = () => new SpecSaveError('这处写法太特殊（锚点、复杂键等），没法安全改写，请直接编辑 spec.yaml');
+const unsupported = () => new SpecSaveError(t('这处写法太特殊（锚点、复杂键等），没法安全改写，请直接编辑 spec.yaml'));
 
 function rangeOf(n: unknown): [number, number, number] {
   if (isNode(n) && n.range) return n.range as [number, number, number];
@@ -298,7 +300,7 @@ function appendFlow(text: string, coll: Coll, body: string): Edit {
 }
 
 function setEdits(text: string, doc: Document.Parsed, path: YamlPath, value: unknown): Edit[] {
-  if (path.length === 0) throw new SpecSaveError('不能整体替换文档根');
+  if (path.length === 0) throw new SpecSaveError(t('不能整体替换文档根'));
   const { parent, owner, inFlow } = locate(doc, path);
   const last = path[path.length - 1];
   const typeOf = (n: unknown) => (isScalar(n) ? n.type : null);
@@ -308,7 +310,7 @@ function setEdits(text: string, doc: Document.Parsed, path: YamlPath, value: unk
     if (pair) return replaceNode(text, pair.value, valueText(value, inFlow, typeOf(pair.value)), pair);
     const body = `${scalarText(String(last), inFlow)}: ${valueText(value, inFlow)}`;
     if (map.flow) return [appendFlow(text, map, body)];
-    if (!map.items.length) throw new SpecSaveError('空的块映射无法追加');
+    if (!map.items.length) throw new SpecSaveError(t('空的块映射无法追加'));
     return appendLine(text, map, ' '.repeat(column(text, itemStart(map, 0))) + body);
   }
   if (isSeq(parent) && typeof last === 'number') {
@@ -317,7 +319,7 @@ function setEdits(text: string, doc: Document.Parsed, path: YamlPath, value: unk
       const item = seq.items[last];
       return replaceNode(text, item, valueText(value, inFlow, typeOf(item)), undefined, seqCst(seq)[last]);
     }
-    if (last !== seq.items.length) throw new SpecSaveError(`列表只能在末尾追加（要写入下标 ${last}，现有 ${seq.items.length} 项）`);
+    if (last !== seq.items.length) throw new SpecSaveError(t('列表只能在末尾追加（要写入下标 {index}，现有 {n} 项）', { index: last, n: seq.items.length }));
     // 空的 `key: []` 追加第一项时改成块列表，之后每项各占一行（否则整份列表挤成一行）
     if (seq.flow && !seq.items.length && owner) {
       const above = locate(doc, path.slice(0, -1)).parent;
@@ -329,10 +331,10 @@ function setEdits(text: string, doc: Document.Parsed, path: YamlPath, value: unk
       }
     }
     if (seq.flow) return [appendFlow(text, seq, valueText(value, true))];
-    if (!seq.items.length) throw new SpecSaveError('空的块列表无法追加');
+    if (!seq.items.length) throw new SpecSaveError(t('空的块列表无法追加'));
     return appendLine(text, seq, `${' '.repeat(column(text, itemStart(seq, 0)))}- ${valueText(value, inFlow)}`);
   }
-  throw new SpecSaveError(`路径 ${path.join('.')} 的上级不是映射或列表，无法写入`);
+  throw new SpecSaveError(t('路径 {path} 的上级不是映射或列表，无法写入', { path: path.join('.') }));
 }
 
 /** 删掉流式集合里的第 i 项：连同一个逗号，其余原样 */
@@ -366,7 +368,7 @@ function flowDelete(text: string, coll: Coll, i: number): Edit[] {
 }
 
 function deleteEdits(text: string, doc: Document.Parsed, path: YamlPath): Edit[] {
-  if (path.length === 0) throw new SpecSaveError('不能删除文档根');
+  if (path.length === 0) throw new SpecSaveError(t('不能删除文档根'));
   const { parent, owner } = locate(doc, path);
   const last = path[path.length - 1];
   let i: number;
@@ -494,7 +496,7 @@ export function saveSpecWithData(source: string, patch: SpecPatch[]): { text: st
     return rewrite(source, patch);
   } catch (e) {
     if (e instanceof SpecSaveError) throw e;
-    throw new SpecSaveError(`没法安全写回：${(e as Error).message.split('\n')[0]}`);
+    throw new SpecSaveError(t('没法安全写回：{reason}', { reason: (e as Error).message.split('\n')[0] }));
   }
 }
 

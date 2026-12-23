@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import type { ApiDoc, CanvasFile, Finding, Spec } from '../../../shared/api';
 import { portKeyOfLink, screenPorts } from './branches';
 import type { PortInfo } from './branches';
@@ -410,7 +411,7 @@ export function buildEdges(spec: Spec, positions: Positions, opts: { doc?: ApiDo
     if (new Set(g.map((r) => r.source)).size < 2) continue;
     const first = g[0];
     const triggers = g.map((r) => String(links[r.data.linkIndex!]?.trigger ?? ''));
-    const common = triggers.every((t) => t === triggers[0]) && triggers[0] ? triggers[0] : '子页确定';
+    const common = triggers.every((t) => t === triggers[0]) && triggers[0] ? triggers[0] : t('子页确定');
     for (const r of g) drop.add(r.id);
     bundles.push({
       ...first,

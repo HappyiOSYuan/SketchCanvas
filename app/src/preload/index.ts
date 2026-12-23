@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { MenuAction, SaApi } from '../shared/api';
+import type { LangState, MenuAction, SaApi, UpdateSnapshot } from '../shared/api';
 
 const api: SaApi = {
   recentList: () => ipcRenderer.invoke('recent:list'),
@@ -46,12 +46,34 @@ const api: SaApi = {
   setDirty: (dirty, title) => ipcRenderer.invoke('win:setDirty', dirty, title),
   setTrafficLights: (mode) => ipcRenderer.invoke('win:setTrafficLights', mode),
   closeNow: () => ipcRenderer.invoke('win:closeNow'),
+  closeAborted: () => ipcRenderer.invoke('win:closeAborted'),
+  update: {
+    getState: () => ipcRenderer.invoke('update:get-state'),
+    check: () => ipcRenderer.invoke('update:check'),
+    download: () => ipcRenderer.invoke('update:download'),
+    install: () => ipcRenderer.invoke('update:install'),
+    skip: (version) => ipcRenderer.invoke('update:skip', version),
+    openRelease: () => ipcRenderer.invoke('update:open-release'),
+    setPrefs: (patch) => ipcRenderer.invoke('update:set-prefs', patch),
+    onState: (cb) => {
+      const h = (_e: unknown, s: UpdateSnapshot) => cb(s);
+      ipcRenderer.on('update:state', h);
+      return () => ipcRenderer.removeListener('update:state', h);
+    },
+  },
   onMenu: (cb) => {
     const h = (_e: unknown, a: MenuAction) => cb(a);
     ipcRenderer.on('menu', h);
     return () => ipcRenderer.removeListener('menu', h);
   },
   homeDir: () => ipcRenderer.invoke('app:homeDir'),
+  getLang: () => ipcRenderer.invoke('app:getLang'),
+  setLang: (pref) => ipcRenderer.invoke('app:setLang', pref),
+  onLangChanged: (cb) => {
+    const h = (_e: unknown, s: LangState) => cb(s);
+    ipcRenderer.on('lang-changed', h);
+    return () => ipcRenderer.removeListener('lang-changed', h);
+  },
   skillPath: () => ipcRenderer.invoke('app:skillPath'),
 };
 

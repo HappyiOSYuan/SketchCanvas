@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../lib/i18n';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import Icon from './Icon.vue';
 import { useZoomPan } from '../lib/useZoomPan';
@@ -21,16 +22,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 </script>
 
 <template>
-  <div class="viewer-mask" :class="{ grabbing: zDrag }" role="dialog" :aria-label="title ?? '查看图片'" @wheel.prevent="onWheel" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp" @click="onBgClick">
+  <div class="viewer-mask" :class="{ grabbing: zDrag }" role="dialog" :aria-label="title ?? t('查看图片')" @wheel.prevent="onWheel" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp" @click="onBgClick">
     <img v-if="srcs.length" :key="i" :src="srcs[i]" class="viewer-img" :class="{ 'z-anim': zAnim, loaded: nat.w > 0 }" draggable="false" alt="" :style="{ visibility: nat.w ? 'visible' : 'hidden', width: nat.w + 'px', height: nat.h + 'px', transform: `translate(${zx}px, ${zy}px) scale(${zk})` }" @load="onLoad" @dblclick="onDbl" />
     <div class="viewer-bar" @pointerdown.stop @click.stop @dblclick.stop>
-      <button v-if="srcs.length > 1" class="btn sm" aria-label="上一张" @click="go(-1)"><Icon name="chevron-right" style="transform: rotate(180deg)" /></button>
+      <button v-if="srcs.length > 1" class="btn sm" :aria-label="t('上一张')" @click="go(-1)"><Icon name="chevron-right" style="transform: rotate(180deg)" /></button>
       <span class="viewer-cap">{{ title ?? '' }}<template v-if="srcs.length > 1"> {{ i + 1 }} / {{ srcs.length }}</template></span>
-      <button v-if="srcs.length > 1" class="btn sm" aria-label="下一张" @click="go(1)"><Icon name="chevron-right" /></button>
+      <button v-if="srcs.length > 1" class="btn sm" :aria-label="t('下一张')" @click="go(1)"><Icon name="chevron-right" /></button>
       <span class="viewer-pct">{{ Math.round(zk * 100) }}%</span>
-      <button class="btn sm" aria-label="适应窗口" @click="zFit()">适应</button>
-      <button class="btn sm" aria-label="原始大小" @click="zOne()">1:1</button>
-      <button class="btn sm" aria-label="关闭" @click="emit('close')"><Icon name="x" /></button>
+      <button class="btn sm" :aria-label="t('适应窗口')" @click="zFit()">{{ t('适应') }}</button>
+      <button class="btn sm" :aria-label="t('原始大小')" @click="zOne()">1:1</button>
+      <button class="btn sm" :aria-label="t('关闭')" @click="emit('close')"><Icon name="x" /></button>
     </div>
   </div>
 </template>

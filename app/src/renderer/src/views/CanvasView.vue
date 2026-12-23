@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, t } from '../lib/i18n';
 import { growHooks } from '../lib/growFrom';
 const todoGrow = growHooks({ plain: 'slide-left', spring: true });
 const sheetGrow = growHooks({ plain: 'slide-right', spring: true });
@@ -76,7 +77,7 @@ const decorate = (es: ReturnType<typeof buildEdges>): Edge[] => es.map((e) => ({
 }));
 
 function flowNodes(pos: Record<string, { x: number; y: number }>): Node[] {
-  const stateKeys = (f: { state?: { key: string }[] }) => (Array.isArray(f.state) ? f.state.map((s) => s.key).join('、') : '');
+  const stateKeys = (f: { state?: { key: string }[] }) => (Array.isArray(f.state) ? f.state.map((s) => s.key).join(t('、')) : '');
   const flows = Array.isArray(store.spec.flows) ? store.spec.flows : [];
   return flowBoxes(store.spec, pos).map((b) => ({
     id: b.id, type: 'flow', position: { x: b.x, y: b.y },
@@ -114,14 +115,15 @@ function settleOverlaps(initial: boolean): number {
   const ids = Object.keys(moved);
   if (!ids.length) return 0;
   const positions = Object.fromEntries(ids.map((id) => [id, { x: store.positions[id].x, y: moved[id] }]));
-  if (!commit('卡片变高，挪开重叠的页面', [], { positions })) return 0;
+  if (!commit(t('卡片变高，挪开重叠的页面'), [], { positions })) return 0;
   rebuild();
-  flash(initial ? `卡片按原图比例变高了，已把重叠的 ${ids.length} 张页面往下挪开（⌘Z 撤销）` : `已把重叠的 ${ids.length} 张页面往下挪开（⌘Z 撤销）`);
+  flash(initial ? t('卡片按原图比例变高了，已把重叠的 {n} 张页面往下挪开（⌘Z 撤销）', { n: ids.length }) : t('已把重叠的 {n} 张页面往下挪开（⌘Z 撤销）', { n: ids.length }));
   return ids.length;
 }
 // 打开包：先读完所有草稿图尺寸，再重排、去重叠；发牌等它做完
 const settled = probeDrafts(draftRels(), draftBust.value).then(() => { rebuild(); settleOverlaps(true); });
-watch([() => store.rev, () => store.checks, () => store.draftMissing, () => store.kindDefault], rebuild);
+// locale：分组框、束线标签是 rebuild 时生成的文字
+watch([() => store.rev, () => store.checks, () => store.draftMissing, () => store.kindDefault, locale], rebuild);
 // 改名中的页面被删 / 撤销掉了：清掉改名状态，免得点卡片、点空白都被它挡住
 watch(screenIds, (ids) => { if (store.ui.renamingId && !ids.includes(store.ui.renamingId)) store.ui.renamingId = null; });
 // 图片尺寸陆续读到：合并成一次重排，卡高、连线端点、分组框一起更新
@@ -527,7 +529,7 @@ async function onSplitConfirm(boxes: SheetBox[], saveOverview: boolean) {
     const ids = await createPagesFromSheet({ overview: saveOverview ? st.png : null, parts, center: { x: c.x, y: c.y } });
     made = !!ids;
     if (ids) { await nextTick(); await new Promise((r) => setTimeout(r, 150)); void fit(); }
-  } catch { flash('这张图裁不出来'); }
+  } catch { flash(t('这张图裁不出来')); }
   st.finish(made);
 }
 async function onSplitWhole() {
@@ -550,15 +552,15 @@ const onSplitCancel = () => {
 };
 
 const isPdfFile = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-const PDF_FAIL = 'PDF 读不出来（加密的 PDF 先解除密码）';
+const pdfFail = () => t('PDF 读不出来（加密的 PDF 先解除密码）');
 /** PDF 超过上限只渲染前面几页：告诉用户 */
 function noteTruncated(r: { pages: Uint8Array[]; total: number }) {
-  if (r.total > r.pages.length) flash(`PDF 共 ${r.total} 页，只导入前 ${r.pages.length} 页`);
+  if (r.total > r.pages.length) flash(t('PDF 共 {total} 页，只导入前 {n} 页', { total: r.total, n: r.pages.length }));
 }
 
 /** 多页 PDF：弹窗选每页导入当前包 / 新建需求包 / 跳过 */
 async function importPdfPages(r: { pages: Uint8Array[]; total: number }, spot: (n: number) => () => { x: number; y: number }) {
-  const res = await openPdfImport({ pages: r.pages, total: r.total, currentName: store.spec.module?.name ?? '当前需求包', currentEmpty: screenIds.value.length === 0 });
+  const res = await openPdfImport({ pages: r.pages, total: r.total, currentName: store.spec.module?.name ?? t('当前需求包'), currentEmpty: screenIds.value.length === 0 });
   if (!res) return;
   let n = 0;
   let allMade = true;
@@ -570,13 +572,13 @@ async function importPdfPages(r: { pages: Uint8Array[]; total: number }, spot: (
     else goStart();
     return;
   }
-  if (res.created.length) flash(`新建了 ${res.created.length} 个需求包：${res.created.map((c) => c.name).join('、')}。在开始页「最近打开」里打开，打开时切框`);
+  if (res.created.length) flash(t('新建了 {n} 个需求包：{names}。在开始页「最近打开」里打开，打开时切框', { n: res.created.length, names: res.created.map((c) => c.name).join(t('、')) }));
 }
 
 async function pasteImage() {
   const r = await window.sa.readClipboardPages();
-  if (!r) { flash('剪贴板里没有图片或 PDF'); return; }
-  if (!r.pages.length) { flash(PDF_FAIL); return; }
+  if (!r) { flash(t('剪贴板里没有图片或 PDF')); return; }
+  if (!r.pages.length) { flash(pdfFail()); return; }
   if (r.pages.length > 1) { await importPdfPages(r, () => centerSpot); return; }
   noteTruncated(r);
   for (const png of r.pages) await importImage(png, centerSpot);
@@ -594,7 +596,7 @@ async function dropFiles(e: DragEvent) {
     if (isPdfFile(f)) {
       // PDF：每页高清渲染成图（长边约 4800px），逐页走拆图
       const r = await window.sa.renderPdf(new Uint8Array(await f.arrayBuffer()));
-      if (!r || !r.pages.length) { flash(PDF_FAIL); continue; }
+      if (!r || !r.pages.length) { flash(pdfFail()); continue; }
       if (r.pages.length > 1) { await importPdfPages(r, (n) => spotAt(i + n)); i++; continue; }
       noteTruncated(r);
       for (const png of r.pages) await importImage(png, spotAt(i++));
@@ -602,7 +604,7 @@ async function dropFiles(e: DragEvent) {
     }
     try {
       await importImage(await fileToPng(f), spotAt(i));
-    } catch { flash('这张图读不出来'); }
+    } catch { flash(t('这张图读不出来')); }
     i++;
   }
 }
@@ -847,7 +849,7 @@ watch(() => store.spec.module?.repo, () => { void refreshTrunkFlag(); });
 const pathLabel = computed(() => props.pkg.dir.split('/').slice(-2).join('/'));
 const pageCount = computed(() => (Array.isArray(store.spec.screens) ? store.spec.screens.length : 0));
 const reveal = () => window.sa.revealInFinder(props.pkg.specPath);
-async function doSave() { if (await save()) flash('已保存'); }
+async function doSave() { if (await save()) flash(t('已保存')); }
 </script>
 
 <template>
@@ -891,7 +893,7 @@ async function doSave() { if (await save()) flash('已保存'); }
     </svg>
 
     <TopIslands
-      :name="store.spec.module?.name ?? '需求包'"
+      :name="store.spec.module?.name ?? t('需求包')"
       :path-label="pathLabel"
       :pages="pageCount"
       :readiness="readiness"
@@ -925,13 +927,13 @@ async function doSave() { if (await save()) flash('已保存'); }
     <Transition name="banner">
       <div v-if="store.saveError" class="banner" role="alert">
         <Icon name="circle-alert" />
-        <span class="msg"><b>保存失败：</b>{{ store.saveError }}。当前修改仍保留在内存里。</span>
-        <button class="btn sm" @click="doSave"><Icon name="refresh-cw" />重试保存</button>
-        <button class="btn sm" @click="saveCopyAs"><Icon name="copy" />另存副本…</button>
-        <button class="btn sm" aria-label="关闭" @click="store.saveError = null"><Icon name="x" /></button>
+        <span class="msg"><b>{{ t('保存失败：') }}</b>{{ store.saveError }}{{ t('。当前修改仍保留在内存里。') }}</span>
+        <button class="btn sm" @click="doSave"><Icon name="refresh-cw" />{{ t('重试保存') }}</button>
+        <button class="btn sm" @click="saveCopyAs"><Icon name="copy" />{{ t('另存副本…') }}</button>
+        <button class="btn sm" :aria-label="t('关闭')" @click="store.saveError = null"><Icon name="x" /></button>
       </div>
     </Transition>
-    <div v-if="!pageCount" class="empty-hint"><Icon name="image" /><b>⌘V 粘贴草稿图，或把图片拖进来</b><span>每张图建一个页面，之后选接口、连线</span><span>或双击空白处新建空白页面</span></div>
+    <div v-if="!pageCount" class="empty-hint"><Icon name="image" /><b>{{ t('⌘V 粘贴草稿图，或把图片拖进来') }}</b><span>{{ t('每张图建一个页面，之后选接口、连线') }}</span><span>{{ t('或双击空白处新建空白页面') }}</span></div>
     <DockBar
       v-model:tool="tool" :zoom="viewport.zoom" :can-undo="store.undoN > 0" :can-redo="store.redoN > 0" :shift="sheetShift"
       @add-page="addBlankPage()" @zoom-in="zoomIn()" @zoom-out="zoomOut()" @fit="fit" @undo="undo()" @redo="redo()"
@@ -944,12 +946,12 @@ async function doSave() { if (await save()) flash('已保存'); }
     </Transition>
     <Transition name="split">
       <SplitOverlay
-        v-if="split" ref="splitView" :src="split.url" :width="split.w" :height="split.h" :boxes="split.boxes" :recognize="recognizeBox" :cancel-label="split.later ? '稍后再拆' : undefined"
+        v-if="split" ref="splitView" :src="split.url" :width="split.w" :height="split.h" :boxes="split.boxes" :recognize="recognizeBox" :cancel-label="split.later ? t('稍后再拆') : undefined"
         @confirm="onSplitConfirm" @whole="onSplitWhole" @cancel="onSplitCancel"
       />
     </Transition>
     <Transition :css="false" v-bind="viewerGrow">
-      <ImageViewer v-if="overviewOpen && overviewSrcs.length" :srcs="overviewSrcs" title="总览图" @close="overviewOpen = false" />
+      <ImageViewer v-if="overviewOpen && overviewSrcs.length" :srcs="overviewSrcs" :title="t('总览图')" @close="overviewOpen = false" />
     </Transition>
     <ApiDocDiffModal />
     <ConfirmModal />

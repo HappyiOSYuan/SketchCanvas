@@ -4,6 +4,7 @@ import { parse } from 'yaml';
 import type { RecentEntry } from '../shared/api';
 import { atomicWrite } from './atomic';
 import { inboxFiles } from './create';
+import { t } from './i18n';
 
 export const MAX_RECENT = 30;
 
@@ -78,8 +79,8 @@ export function removeRecent(file: string, dir: string): RecentEntry[] {
 /** 删除需求包前的安全检查（主进程用，不信任渲染进程）：在最近列表里、有 spec.yaml、不是家目录或根目录。 */
 export function checkTrashable(dir: string, list: RecentEntry[], home: string): { ok: true } | { ok: false; message: string } {
   const d = resolve(dir);
-  if (d === '/' || d === resolve(home)) return { ok: false, message: '不能删除家目录或根目录' };
-  if (!list.some((e) => resolve(e.path) === d)) return { ok: false, message: '这个文件夹不在最近列表里，不能删除' };
-  if (!existsSync(join(d, 'spec.yaml'))) return { ok: false, message: '这个文件夹里没有 spec.yaml，不像需求包，不能删除' };
+  if (d === '/' || d === resolve(home)) return { ok: false, message: t('不能删除家目录或根目录') };
+  if (!list.some((e) => resolve(e.path) === d)) return { ok: false, message: t('这个文件夹不在最近列表里，不能删除') };
+  if (!existsSync(join(d, 'spec.yaml'))) return { ok: false, message: t('这个文件夹里没有 spec.yaml，不像需求包，不能删除') };
   return { ok: true };
 }

@@ -16,6 +16,8 @@
 2. 双击打开 dmg，把 `Sketch Canvas` 拖到旁边的「应用程序」文件夹。
 3. 应用只有临时签名、没有公证：**第一次请右键 → 打开**（直接双击会被系统拦下）。若提示「已损坏」，在终端执行一次 `xattr -cr "/Applications/Sketch Canvas.app"`。
 
+**自动更新**：装好之后应用会自动检查更新（启动约 30 秒后一次，之后每 6 小时一次），会访问 GitHub（`api.github.com`、`github.com`、`*.githubusercontent.com`），请求里不带任何个人信息。发现新版本后在后台下载并校验，点顶栏的「重启以更新」或下次退出时装上，旧版移进废纸篓。不想联网检查可以在「设置…」（`⌘,`）里关掉「自动检查更新」。1.6.0 及更早的版本没有这个功能，需要手动下载一次。
+
 限制：仅 macOS 13 及以上（Apple 芯片、Intel 都可以）；不支持 Windows。
 
 ## 使用流程
@@ -70,7 +72,7 @@ npm run dev          # 开发运行
 npm test             # 单元测试
 npm run typecheck
 npm run dist         # 打包到 app/dist/mac-universal/（通用二进制，临时签名）
-npm run dist:share   # 打成可分发的 dmg：app/dist/Sketch-Canvas-<版本>-universal.dmg
+npm run dist:share   # 打成可分发的 dmg、zip 和 latest-mac.yml（发版时三个都要传到 Release，自动更新靠后两个）
 npm run shot         # 用 examples/demo 生成界面截图（SA_SHOT_DIR 指定输出目录）
 ```
 

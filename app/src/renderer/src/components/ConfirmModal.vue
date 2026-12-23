@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../lib/i18n';
 import { growHooks } from '../lib/growFrom';
 const modalGrow = growHooks({ target: '.modal', allowMenu: true });
 import { onMounted, ref } from 'vue';
@@ -22,7 +23,7 @@ function ok() {
       <footer>
         <span />
         <span style="display: flex; gap: 8px">
-          <button class="btn" @click="store.ui.confirm = null">取消</button>
+          <button class="btn" @click="store.ui.confirm = null">{{ t('取消') }}</button>
           <button ref="okBtn" class="btn" :class="store.ui.confirm.danger ? 'danger-solid' : 'primary'" @click="ok">{{ store.ui.confirm.okText }}</button>
         </span>
       </footer>

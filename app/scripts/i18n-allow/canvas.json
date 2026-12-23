@@ -1,0 +1,14 @@
+[
+  { "file": "src/renderer/src/components/DialogNotes.vue", "text": "${} 是包外的已有页面，本期不改", "reason": "写进 spec.yaml 的不做原因" },
+  { "file": "src/renderer/src/components/LinkForm.vue", "text": "确定", "reason": "导航栏按钮的默认名，拼进触发词存进 spec" },
+  { "file": "src/renderer/src/lib/kickoff.ts", "text": "按需求包新建 ${}：需求包 ${}；按 ${} 执行。", "reason": "开工指令内容" },
+  { "file": "src/renderer/src/lib/trigger.ts", "text": "「${}」", "reason": "触发词，存进 spec" },
+  { "file": "src/renderer/src/lib/trigger.ts", "text": "导航栏「${}」", "reason": "触发词，存进 spec" },
+  { "file": "src/renderer/src/lib/trigger.ts", "text": "行箭头", "reason": "触发词，存进 spec 并用来匹配" },
+  { "file": "src/renderer/src/lib/trigger.ts", "text": "点${}", "reason": "触发词，存进 spec" },
+  { "file": "src/renderer/src/lib/trigger.ts", "text": "行点击", "reason": "触发词，存进 spec 并用来匹配" },
+  { "file": "src/renderer/src/lib/trigger.ts", "text": "${}失焦", "reason": "触发词，存进 spec" },
+  { "file": "src/renderer/src/lib/trigger.ts", "text": "返回", "reason": "触发词，存进 spec 并用来匹配" },
+  { "file": "src/renderer/src/views/CanvasView.vue", "text": "拆图框 ${} 个（像素规则）：${}\n最终（含 OCR 改判）：${}", "reason": "截图模式钩子的开发者输出，不是界面" },
+  { "file": "src/renderer/src/views/CanvasView.vue", "text": "；", "reason": "截图模式钩子的开发者输出，不是界面" }
+]

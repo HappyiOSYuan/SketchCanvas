@@ -6,12 +6,18 @@ import { pathToFileURL } from 'node:url';
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, nativeImage, net, protocol, shell } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { DRAFT_SCHEME } from '../shared/api';
+import { isLangPref, resolveLocale } from '../shared/i18n';
+import type { LangPref, LangState } from '../shared/i18n';
 import type { CanvasFile, CreateArgs, MenuAction, SaveResult } from '../shared/api';
 import { writeCanvas } from './canvas';
+import { CloseIntent } from './closeIntent';
+import { initUpdater, updaterCancelInstall, updaterRefresh, updaterWillQuit } from './updater';
 import { saveCopy } from './copy';
 import { checkRepo, createPackage, createPackageWithInbox, peekInbox, readThumb } from './create';
 import { repoRoot, skillPathOf } from './skillHome';
 import { resolveDraftPath } from './draft';
+import { getLocale, setLocale, t } from './i18n';
+import { readSettings, writeSettings } from './settings';
 import { parseDocument } from 'yaml';
 import { draftAbs, renameDraftFile, writeDraftFile } from './draftFiles';
 import { navtitleBinary, ocrLines, ocrNavTitle } from './ocr';
@@ -56,6 +62,18 @@ function watchSpec(dir: string, wc: Electron.WebContents) {
 import { commitSave, discardAll, discardUnsaved, inboxDoneOf, markInboxDone, renameTracked, writeTracked } from './pending';
 let dirty = false;
 let forceClose = false;
+const closeIntent = new CloseIntent();
+/** 存好了或选了不保存：关窗；本来是要退出的就接着退出（macOS 上关窗不等于退出） */
+function finishClose(win: BrowserWindow) {
+  if (closeIntent.answer(true) === 'quit') win.once('closed', () => setImmediate(() => app.quit()));
+  forceClose = true;
+  win.close();
+}
+/** 取消或保存失败：窗口留下，撤销可能挂着的退出和安装请求 */
+function stayOpen() {
+  closeIntent.answer(false);
+  updaterCancelInstall();
+}
 /** 红绿灯按钮左上角位置（按钮直径约 14）：开始页默认；画布里对齐浮岛中线（12 + 38/2 − 7 = 24） */
 const TRAFFIC_DEFAULT = { x: 20, y: 18 };
 const TRAFFIC_CANVAS = { x: 20, y: 24 };
@@ -66,8 +84,25 @@ const thumbOf = (png: Uint8Array): Uint8Array | null => {
   return new Uint8Array(img.resize({ width: Math.min(320, img.getSize().width), quality: 'good' }).toPNG());
 };
 const recentFile = () => join(app.getPath('userData'), 'recent.json');
+const settingsFile = () => join(app.getPath('userData'), 'settings.json');
+
+let langPref: LangPref = 'system';
+const langState = (): LangState => ({ pref: langPref, locale: getLocale() });
+function applyLang(pref: LangPref) {
+  langPref = pref;
+  setLocale(resolveLocale(pref, app.getPreferredSystemLanguages()));
+}
+/** 启动时定语言。截图模式固定中文，`--shot --lang=en` 出英文图。 */
+function initLang() {
+  if (isShot) { applyLang(process.argv.includes('--lang=en') ? 'en' : 'zh'); return; }
+  const saved = readSettings(settingsFile())['lang'];
+  applyLang(isLangPref(saved) ? saved : 'system');
+}
 
 export function createWindow(opts: { width?: number; height?: number; show?: boolean; query?: Record<string, string> } = {}): BrowserWindow {
+  // 上一个窗口关掉后留下的状态清掉，否则新窗口有未保存改动也会直接关
+  dirty = false;
+  forceClose = false;
   const win = new BrowserWindow({
     width: opts.width ?? 1440,
     height: opts.height ?? 900,
@@ -88,8 +123,14 @@ export function createWindow(opts: { width?: number; height?: number; show?: boo
       backgroundThrottling: false,
     },
   });
+  // 页面里的链接（更新说明）一律不在应用里打开：https 交给系统浏览器，其余丢掉
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https://')) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => { if (url !== win.webContents.getURL()) e.preventDefault(); });
   const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
-  const query = opts.query ?? {};
+  const query = { lang: getLocale(), langPref, ...opts.query };
   if (!app.isPackaged && rendererUrl) {
     const u = new URL(rendererUrl);
     for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
@@ -105,48 +146,75 @@ export function createWindow(opts: { width?: number; height?: number; show?: boo
       e.preventDefault();
       const r = dialog.showMessageBoxSync(win, {
         type: 'warning',
-        message: '画布有未保存的修改',
-        detail: '关闭前要保存吗？',
-        buttons: ['保存', '不保存', '取消'],
+        message: t('画布有未保存的修改'),
+        detail: t('关闭前要保存吗？'),
+        buttons: [t('保存'), t('不保存'), t('取消')],
         defaultId: 0,
         cancelId: 2,
       });
       if (r === 0) win.webContents.send('menu', 'save-and-close' satisfies MenuAction);
-      else if (r === 1) { discardAll(); forceClose = true; win.close(); }
+      // 等这次 close 事件处理完（退出请求被它撤掉了）再关
+      else if (r === 1) { discardAll(); setImmediate(() => finishClose(win)); }
+      else stayOpen();
     });
   }
   return win;
 }
 
 function send(action: MenuAction) {
+  // 设置和检查更新在没有窗口时也要能用：先建窗口，页面载入后再送达
+  if (action === 'settings' || action === 'check-update') {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? createWindow();
+    const deliver = () => win.webContents.send('menu', action);
+    if (win.webContents.isLoading()) win.webContents.once('did-finish-load', deliver);
+    else deliver();
+    win.show();
+    return;
+  }
   BrowserWindow.getFocusedWindow()?.webContents.send('menu', action);
 }
 
 function buildMenu() {
   const template: MenuItemConstructorOptions[] = [
-    { role: 'appMenu' },
     {
-      label: '文件',
+      label: app.name,
       submenu: [
-        { label: '新建需求包…', accelerator: 'CmdOrCtrl+N', click: () => send('new') },
-        { label: '打开文件夹…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
+        { label: t('关于 {name}', { name: app.name }), role: 'about' },
         { type: 'separator' },
-        { label: '保存', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
-        { label: '重新检查', accelerator: 'CmdOrCtrl+R', click: () => send('recheck') },
+        { label: t('检查更新…'), click: () => send('check-update') },
+        { label: t('设置…'), accelerator: 'CmdOrCtrl+,', click: () => send('settings') },
         { type: 'separator' },
-        { role: 'close' },
+        { label: t('服务'), role: 'services' },
+        { type: 'separator' },
+        { label: t('隐藏 {name}', { name: app.name }), role: 'hide' },
+        { label: t('隐藏其他'), role: 'hideOthers' },
+        { label: t('全部显示'), role: 'unhide' },
+        { type: 'separator' },
+        { label: t('退出 {name}', { name: app.name }), role: 'quit' },
       ],
     },
     {
-      label: '编辑',
+      label: t('文件'),
       submenu: [
-        { label: '撤销', accelerator: 'CmdOrCtrl+Z', click: () => send('undo') },
-        { label: '重做', accelerator: 'CmdOrCtrl+Shift+Z', click: () => send('redo') },
+        { label: t('新建需求包…'), accelerator: 'CmdOrCtrl+N', click: () => send('new') },
+        { label: t('打开文件夹…'), accelerator: 'CmdOrCtrl+O', click: () => send('open') },
         { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
+        { label: t('保存'), accelerator: 'CmdOrCtrl+S', click: () => send('save') },
+        { label: t('重新检查'), accelerator: 'CmdOrCtrl+R', click: () => send('recheck') },
+        { type: 'separator' },
+        { label: t('关闭窗口'), role: 'close' },
+      ],
+    },
+    {
+      label: t('编辑'),
+      submenu: [
+        { label: t('撤销'), accelerator: 'CmdOrCtrl+Z', click: () => send('undo') },
+        { label: t('重做'), accelerator: 'CmdOrCtrl+Shift+Z', click: () => send('redo') },
+        { type: 'separator' },
+        { label: t('剪切'), role: 'cut' },
+        { label: t('拷贝'), role: 'copy' },
         {
-          label: '粘贴',
+          label: t('粘贴'),
           accelerator: 'CmdOrCtrl+V',
           click: (_item, win) => {
             const wc = (win as BrowserWindow | undefined)?.webContents ?? BrowserWindow.getFocusedWindow()?.webContents;
@@ -156,30 +224,39 @@ function buildMenu() {
             else wc.paste();
           },
         },
-        { role: 'selectAll' },
+        { label: t('全选'), role: 'selectAll' },
       ],
     },
     {
-      label: '视图',
+      label: t('视图'),
       submenu: [
         // 这些快捷键由画布窗口自己处理（registerAccelerator: false 只在菜单里显示）；点菜单项走同一个动作
-        { label: '放大', accelerator: 'CmdOrCtrl+Plus', registerAccelerator: false, click: () => send('zoom-in') },
-        { label: '缩小', accelerator: 'CmdOrCtrl+-', registerAccelerator: false, click: () => send('zoom-out') },
-        { label: '适应全部', accelerator: 'CmdOrCtrl+0', registerAccelerator: false, click: () => send('zoom-fit') },
-        { label: '实际大小（100%）', accelerator: 'CmdOrCtrl+1', registerAccelerator: false, click: () => send('zoom-reset') },
+        { label: t('放大'), accelerator: 'CmdOrCtrl+Plus', registerAccelerator: false, click: () => send('zoom-in') },
+        { label: t('缩小'), accelerator: 'CmdOrCtrl+-', registerAccelerator: false, click: () => send('zoom-out') },
+        { label: t('适应全部'), accelerator: 'CmdOrCtrl+0', registerAccelerator: false, click: () => send('zoom-fit') },
+        { label: t('实际大小（100%）'), accelerator: 'CmdOrCtrl+1', registerAccelerator: false, click: () => send('zoom-reset') },
         { type: 'separator' },
-        { label: '就绪待办', accelerator: 'CmdOrCtrl+J', registerAccelerator: false, click: () => send('toggle-todo') },
-        { label: '接口与清单', accelerator: 'CmdOrCtrl+.', registerAccelerator: false, click: () => send('open-apis') },
-        { label: '流程与决策', click: () => send('open-flows') },
-        { label: '关闭浮层', accelerator: 'Escape', registerAccelerator: false, click: () => send('close-overlay') },
+        { label: t('就绪待办|菜单'), accelerator: 'CmdOrCtrl+J', registerAccelerator: false, click: () => send('toggle-todo') },
+        { label: t('接口与清单'), accelerator: 'CmdOrCtrl+.', registerAccelerator: false, click: () => send('open-apis') },
+        { label: t('流程与决策'), click: () => send('open-flows') },
+        { label: t('关闭浮层'), accelerator: 'Escape', registerAccelerator: false, click: () => send('close-overlay') },
         { type: 'separator' },
-        { label: '复制开工指令', accelerator: 'Shift+CmdOrCtrl+C', registerAccelerator: false, click: () => send('copy-kickoff') },
+        { label: t('复制开工指令'), accelerator: 'Shift+CmdOrCtrl+C', registerAccelerator: false, click: () => send('copy-kickoff') },
         { type: 'separator' },
-        { role: 'toggleDevTools' },
-        { role: 'togglefullscreen' },
+        { label: t('开发者工具'), role: 'toggleDevTools' },
+        { label: t('切换全屏幕'), role: 'togglefullscreen' },
       ],
     },
-    { role: 'windowMenu' },
+    {
+      label: t('窗口'),
+      role: 'windowMenu',
+      submenu: [
+        { label: t('最小化'), role: 'minimize' },
+        { label: t('缩放'), role: 'zoom' },
+        { type: 'separator' },
+        { label: t('前置全部窗口'), role: 'front' },
+      ],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -192,11 +269,11 @@ function registerIpc() {
   ipcMain.handle('recent:trash', async (_e, dir: string) => {
     const chk = checkTrashable(dir, readRecent(recentFile()), homedir());
     if (!chk.ok) return chk;
-    if (isShot) return { ok: false as const, message: '截图模式不做实际删除' };
+    if (isShot) return { ok: false as const, message: t('截图模式不做实际删除') };
     try {
       await shell.trashItem(dir);
     } catch (err) {
-      return { ok: false as const, message: `移到废纸篓失败：${(err as Error).message}` };
+      return { ok: false as const, message: t('移到废纸篓失败：{reason}', { reason: (err as Error).message }) };
     }
     forgetPending(dir);
     removeRecent(recentFile(), dir);
@@ -210,7 +287,7 @@ function registerIpc() {
   });
   ipcMain.handle('dialog:chooseFile', async (e, title: string, extensions: string[]) => {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined;
-    const opts = { title, properties: ['openFile'] as 'openFile'[], filters: [{ name: '文件', extensions }] };
+    const opts = { title, properties: ['openFile'] as 'openFile'[], filters: [{ name: t('文件|过滤器'), extensions }] };
     const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     return r.canceled ? null : r.filePaths[0];
   });
@@ -248,10 +325,10 @@ function registerIpc() {
   ipcMain.handle('trunk:listFiles', (_e, repo: string, rel: string) => listTrunkFiles(repo, rel));
   ipcMain.handle('trunk:readClasses', (_e, repo: string, rel: string) => readTrunkClasses(repo, rel));
   ipcMain.handle('pkg:save', (_e, dir: string, canvas: CanvasFile, specText: string | null): SaveResult => {
-    if (isShot) return { ok: false, message: '截图模式只读' };
+    if (isShot) return { ok: false, message: t('截图模式只读') };
     try {
       if (specText !== null) {
-        if (parseDocument(specText).errors.length) return { ok: false, message: 'spec 内容无法解析，已拒绝写入' };
+        if (parseDocument(specText).errors.length) return { ok: false, message: t('spec 内容无法解析，已拒绝写入') };
         atomicWrite(join(dir, 'spec.yaml'), specText);
       }
       writeCanvas(dir, canvas);
@@ -262,7 +339,7 @@ function registerIpc() {
     commitSave(dir);
     return { ok: true, checks: recheck(dir) };
   });
-  ipcMain.handle('pkg:saveCopy', (_e, dir: string, dest: string, canvas: CanvasFile, specText: string) => (isShot ? { ok: false, message: '截图模式只读' } : saveCopy(dir, dest, canvas, specText)));
+  ipcMain.handle('pkg:saveCopy', (_e, dir: string, dest: string, canvas: CanvasFile, specText: string) => (isShot ? { ok: false, message: t('截图模式只读') } : saveCopy(dir, dest, canvas, specText)));
   ipcMain.handle('pkg:checkText', (_e, dir: string, text: string) => {
     try { return checkText(dir, text); } catch { return null; }
   });
@@ -327,10 +404,21 @@ function registerIpc() {
     win?.setDocumentEdited(d);
   });
   ipcMain.handle('win:closeNow', (e) => {
-    forceClose = true;
-    BrowserWindow.fromWebContents(e.sender)?.close();
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (win) finishClose(win);
   });
+  ipcMain.handle('win:closeAborted', () => stayOpen());
   ipcMain.handle('app:homeDir', () => homedir());
+  ipcMain.handle('app:getLang', () => langState());
+  ipcMain.handle('app:setLang', (_e, pref: unknown) => {
+    if (!isLangPref(pref) || isShot) return langState();
+    try { writeSettings(settingsFile(), { lang: pref }); } catch { /* 写不进：本次照样切换 */ }
+    applyLang(pref);
+    buildMenu();
+    updaterRefresh();
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('lang-changed', langState());
+    return langState();
+  });
   ipcMain.handle('app:skillPath', () => skillPathOf(repoRoot({ packaged: app.isPackaged, appPath: app.getAppPath(), env: process.env, home: homedir() })));
 }
 
@@ -341,7 +429,9 @@ void app.whenReady().then(async () => {
     if (!file) return new Response('forbidden', { status: 403 });
     return net.fetch(pathToFileURL(file).toString());
   });
+  initLang();
   registerIpc();
+  initUpdater({ settingsFile: settingsFile(), isShot });
   buildMenu();
   if (isShot) {
     await runShots({ createWindow, recentFile: recentFile() });
@@ -352,6 +442,9 @@ void app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
+app.on('before-quit', () => closeIntent.quitRequested());
+// will-quit 而不是 before-quit：窗口还可能拒绝关闭，那时不能动应用
+app.on('will-quit', () => updaterWillQuit());
 app.on('window-all-closed', () => { if (!isShot && process.platform !== 'darwin') app.quit(); });
 
 

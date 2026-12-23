@@ -7,9 +7,12 @@ import DirPicker from '../components/DirPicker.vue';
 import ConfirmModal from '../components/ConfirmModal.vue';
 import Icon from '../components/Icon.vue';
 import Toast from '../components/Toast.vue';
+import UpdatePill from '../components/UpdatePill.vue';
 import { flash, openDir, params, store } from '../store';
 import { openPdfImport, pdfImport } from '../lib/pdfImport';
 import { pdfBatchGroup } from '../lib/recentBatch';
+import { locale, t } from '../lib/i18n';
+import { openSettings } from '../lib/updater';
 
 type RepoState = { state: 'pending' | 'empty' | 'missing' | 'inside' | 'ok'; root?: string };
 
@@ -25,7 +28,7 @@ const busy = ref(false);
 const createError = ref('');
 
 const tilde = (p: string) => (home.value && (p === home.value || p.startsWith(home.value + '/')) ? '~' + p.slice(home.value.length) : p);
-const defaultDir = computed(() => `Modules/${name.value.trim() || '模块名'}`);
+const defaultDir = computed(() => `Modules/${name.value.trim() || t('模块名')}`);
 const dir = computed(() => dirOverride.value ?? defaultDir.value);
 const prefixOk = computed(() => /^[A-Za-z][A-Za-z0-9]*$/.test(prefix.value.trim()));
 const prefixBad = computed(() => prefix.value.trim() !== '' && !prefixOk.value);
@@ -35,12 +38,12 @@ const canCreate = computed(() => repoOk.value && name.value.trim() !== '' && pre
 /** 输出路径条：选成 trunk 子目录时，把多出来的那段单独标出 */
 const outPath = computed(() => {
   const r = repo.value.trim();
-  const tail = `/ModuleDocs/Specs/${name.value.trim() || '<模块名>'}/`;
-  if (!r) return { head: '<trunk 根目录>', mark: '', tail };
+  const tail = `/ModuleDocs/Specs/${name.value.trim() || t('<模块名>')}/`;
+  if (!r) return { head: t('<trunk 根目录>'), mark: '', tail };
   const st = repoState.value;
-  const t = tilde(r).replace(/\/+$/, '');
-  if (st.state === 'inside' && st.root && t.startsWith(st.root + '/')) return { head: st.root, mark: t.slice(st.root.length), tail };
-  return { head: t, mark: '', tail };
+  const full = tilde(r).replace(/\/+$/, '');
+  if (st.state === 'inside' && st.root && full.startsWith(st.root + '/')) return { head: st.root, mark: full.slice(st.root.length), tail };
+  return { head: full, mark: '', tail };
 });
 
 let checkSeq = 0;
@@ -96,21 +99,21 @@ async function removeFromList(r: RecentEntry) {
   closeMenu();
   await window.sa.recentRemove(r.path);
   await refreshRecent();
-  flash(`已从列表移除 ${r.name}`);
+  flash(t('已从列表移除 {name}', { name: r.name }));
 }
 function askTrash(r: RecentEntry) {
   closeMenu();
   store.ui.confirm = {
-    title: `删除需求包 ${r.name}？`,
-    lines: [r.path, '会移到废纸篓，可从废纸篓恢复。'],
-    okText: '移到废纸篓',
+    title: t('删除需求包 {name}？', { name: r.name }),
+    lines: [r.path, t('会移到废纸篓，可从废纸篓恢复。')],
+    okText: t('移到废纸篓'),
     danger: true,
     run: async () => {
       const res = await window.sa.recentTrash(r.path);
       if (!res.ok) { store.openError = res.message; return; }
       store.openError = '';
       await refreshRecent();
-      flash(`已移到废纸篓：${r.name}`);
+      flash(t('已移到废纸篓：{name}', { name: r.name }));
     },
   };
 }
@@ -129,7 +132,7 @@ defineExpose({ focusName, chooseOpen, pastePdf });
 const pdfMsg = ref('');
 async function importPdf(r: { pages: Uint8Array[]; total: number } | null) {
   pdfMsg.value = '';
-  if (!r || !r.pages.length) { pdfMsg.value = 'PDF 读不出来（加密的 PDF 先解除密码）'; return; }
+  if (!r || !r.pages.length) { pdfMsg.value = t('PDF 读不出来（加密的 PDF 先解除密码）'); return; }
   const res = await openPdfImport({ pages: r.pages, total: r.total, currentName: null, currentEmpty: false });
   repoSync();
   await refreshRecent();
@@ -141,13 +144,13 @@ function repoSync() {
   if (v !== repo.value) repo.value = v;
 }
 async function choosePdf() {
-  const p = await window.sa.chooseFile('选择 PDF（WPS / Excel 导出，每页一个 sheet）', ['pdf']);
+  const p = await window.sa.chooseFile(t('选择 PDF（WPS / Excel 导出，每页一个 sheet）'), ['pdf']);
   if (p) await importPdf(await window.sa.renderPdf(p));
 }
 async function pastePdf() {
   const r = await window.sa.readClipboardPages();
   // 开始页只接 PDF：普通图片要先打开一个需求包再贴
-  if (!r || !r.pdf) { pdfMsg.value = '开始页只能粘贴 PDF；图片请先打开需求包再贴进画布'; return; }
+  if (!r || !r.pdf) { pdfMsg.value = t('开始页只能粘贴 PDF；图片请先打开需求包再贴进画布'); return; }
   await importPdf(r);
 }
 
@@ -166,19 +169,19 @@ async function onDrop(e: DragEvent) {
   dragging.value = false;
   if (pdfImport.state) return;
   const f = [...(e.dataTransfer?.files ?? [])].find((x) => x.type === 'application/pdf' || /\.pdf$/i.test(x.name));
-  if (!f) { pdfMsg.value = '开始页只接 PDF；图片请先打开需求包再拖进画布'; return; }
+  if (!f) { pdfMsg.value = t('开始页只接 PDF；图片请先打开需求包再拖进画布'); return; }
   await importPdf(await window.sa.renderPdf(new Uint8Array(await f.arrayBuffer())));
 }
 
 // ---------- trunk 根目录 ----------
 function saveRepo(v: string) { repo.value = v; localStorage.setItem('sa.trunk', v); }
 async function chooseRepo() {
-  const p = await window.sa.chooseDirectory('选择 trunk 根目录', repo.value || undefined);
+  const p = await window.sa.chooseDirectory(t('选择 trunk 根目录'), repo.value || undefined);
   if (p) saveRepo(tilde(p));
 }
 function fixRepo() { if (repoState.value.root) saveRepo(repoState.value.root); }
 async function chooseOpen() {
-  const p = await window.sa.chooseDirectory('选择含 spec.yaml 的需求包文件夹');
+  const p = await window.sa.chooseDirectory(t('选择含 spec.yaml 的需求包文件夹'));
   if (p) await openDir(p);
 }
 async function create() {
@@ -191,13 +194,15 @@ async function create() {
     await openDir(r.dir);
   } finally { busy.value = false; }
 }
-function when(t: number): string {
-  const d = new Date(t);
-  const hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+function when(at: number): string {
+  const d = new Date(at);
+  const zh = locale.value === 'zh';
+  const hm = d.toLocaleTimeString(zh ? 'zh-CN' : 'en-US', zh ? { hour: '2-digit', minute: '2-digit', hour12: false } : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const today = new Date();
   const y = new Date(today.getTime() - 86400000);
-  if (d.toDateString() === today.toDateString()) return `今天 ${hm}`;
-  if (d.toDateString() === y.toDateString()) return `昨天 ${hm}`;
+  if (d.toDateString() === today.toDateString()) return t('今天 {time}', { time: hm });
+  if (d.toDateString() === y.toDateString()) return t('昨天 {time}', { time: hm });
+  if (!zh) return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
   return d.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\//g, '-');
 }
 </script>
@@ -211,36 +216,38 @@ function when(t: number): string {
         <span class="brand">Sketch Canvas</span>
         <span class="vsep" />
         <span class="repo-lbl" :class="{ warn: repoState.state === 'inside' }">
-          <Icon :name="repoState.state === 'inside' ? 'triangle-alert' : 'folder'" />trunk 根目录
+          <Icon :name="repoState.state === 'inside' ? 'triangle-alert' : 'folder'" />{{ t('trunk 根目录') }}
         </span>
-        <span class="repo-path" :class="{ warn: repoState.state === 'inside' }" :title="repo">{{ repo.trim() || '未设置' }}</span>
-        <button class="btn sm" @click="chooseRepo">{{ repo.trim() ? '更改目录' : '选择目录' }}</button>
+        <span class="repo-path" :class="{ warn: repoState.state === 'inside' }" :title="repo">{{ repo.trim() || t('未设置') }}</span>
+        <button class="btn sm" @click="chooseRepo">{{ repo.trim() ? t('更改目录') : t('选择目录') }}</button>
       </div>
       <div class="b-h-right">
-        <span><span class="kbd">⌘N</span> 新建</span>
-        <span><span class="kbd">⌘O</span> 打开文件夹</span>
-        <span><span class="kbd">⌘V</span> 粘贴 PDF</span>
+        <span><span class="kbd">⌘N</span> {{ t('新建') }}</span>
+        <span><span class="kbd">⌘O</span> {{ t('打开文件夹') }}</span>
+        <span><span class="kbd">⌘V</span> {{ t('粘贴 PDF') }}</span>
       </div>
+      <UpdatePill />
+      <button type="button" class="btn sm b-settings" :title="t('设置（⌘,）')" :aria-label="t('设置（⌘,）')" @click="openSettings"><Icon name="settings" /></button>
     </header>
     <div v-if="repoState.state === 'inside'" class="b-warn-strip">
       <div class="b-warn-inner">
         <span class="rw-ic"><Icon name="triangle-alert" /></span>
         <div class="rw-body">
-          <b>选到了 trunk 里面的子目录</b>
-          <span>trunk 根目录应是有 ModuleDocs 的那一层：</span>
+          <b>{{ t('选到了 trunk 里面的子目录') }}</b>
+          <span>{{ t('trunk 根目录应是有 ModuleDocs 的那一层：') }}</span>
           <span class="rw-fix">{{ repoState.root }}</span>
         </div>
         <div class="rw-actions">
-          <button class="btn sm warn-solid" @click="fixRepo">一键改正为 trunk</button>
-          <button class="btn sm" @click="chooseRepo">重新选择</button>
+          <button class="btn sm warn-solid" @click="fixRepo">{{ t('一键改正为 trunk') }}</button>
+          <button class="btn sm" @click="chooseRepo">{{ t('重新选择') }}</button>
         </div>
       </div>
     </div>
     <div v-else-if="repoState.state === 'missing'" class="b-warn-strip">
       <div class="b-warn-inner">
         <span class="rw-ic"><Icon name="triangle-alert" /></span>
-        <div class="rw-body"><b>目录不存在</b><span class="rw-fix">{{ repo }}</span></div>
-        <div class="rw-actions"><button class="btn sm" @click="chooseRepo">重新选择</button></div>
+        <div class="rw-body"><b>{{ t('目录不存在') }}</b><span class="rw-fix">{{ repo }}</span></div>
+        <div class="rw-actions"><button class="btn sm" @click="chooseRepo">{{ t('重新选择') }}</button></div>
       </div>
     </div>
 
@@ -248,41 +255,41 @@ function when(t: number): string {
       <!-- 上层卡：新建需求包（左空白新建 | 右从 PDF 新建） -->
       <section class="card b-new-card">
         <div class="card-head">
-          <h2><span class="t"><Icon name="folder-plus" />新建需求包</span><span class="head-r"><span class="badge">写入 trunk/ModuleDocs/Specs</span><span class="badge">svn 已忽略，不改 trunk 业务代码</span></span></h2>
+          <h2><span class="t"><Icon name="folder-plus" />{{ t('新建需求包') }}</span><span class="head-r"><span class="badge">{{ t('写入 trunk/ModuleDocs/Specs') }}</span><span class="badge">{{ t('svn 已忽略，不改 trunk 业务代码') }}</span></span></h2>
         </div>
         <div class="b-new-grid">
           <div class="b-blank-col">
             <div class="row2">
               <div>
-                <div class="field-label"><span>模块名 <span class="key">module.name</span></span><span class="hint">必填</span></div>
-                <input id="sa-name" v-model="name" class="input" placeholder="例如 便签" @keydown.enter="canCreate && create()" />
+                <div class="field-label"><span>{{ t('模块名') }} <span class="key">module.name</span></span><span class="hint">{{ t('必填') }}</span></div>
+                <input id="sa-name" v-model="name" class="input" :placeholder="t('例如 便签')" @keydown.enter="canCreate && create()" />
               </div>
               <div>
-                <div class="field-label"><span>类名前缀 <span class="key">module.prefix</span></span><span class="hint">必填 · 字母开头仅字母数字</span></div>
-                <input v-model="prefix" class="input mono" :class="{ bad: prefixBad }" placeholder="例如 Memo" @keydown.enter="canCreate && create()" />
+                <div class="field-label"><span>{{ t('类名前缀') }} <span class="key">module.prefix</span></span><span class="hint">{{ t('必填 · 字母开头仅字母数字') }}</span></div>
+                <input v-model="prefix" class="input mono" :class="{ bad: prefixBad }" :placeholder="t('例如 Memo')" @keydown.enter="canCreate && create()" />
               </div>
             </div>
             <div class="b-blank-row2">
               <div class="dir-col">
-                <div class="field-label"><span>新页面代码目录 <span class="key">module.dir</span></span><span v-if="dirOverride === null" class="tag-default">程序默认</span></div>
+                <div class="field-label"><span>{{ t('新页面代码目录') }} <span class="key">module.dir</span></span><span v-if="dirOverride === null" class="tag-default">{{ t('程序默认') }}</span></div>
                 <div class="default-box" :class="{ confirmed: dirOverride !== null }">
                   <span>{{ dir }}</span>
-                  <button class="btn sm" :disabled="!repoOk" :title="repoOk ? '' : '先设好 trunk 根目录'" @click="picking = true">在 trunk 目录树里选</button>
+                  <button class="btn sm" :disabled="!repoOk" :title="repoOk ? '' : t('先设好 trunk 根目录')" @click="picking = true">{{ t('在 trunk 目录树里选') }}</button>
                 </div>
               </div>
-              <button class="btn primary lg" style="flex: none" :disabled="!canCreate" @click="create"><Icon name="plus" />创建并进入画布</button>
+              <button class="btn primary lg" style="flex: none" :disabled="!canCreate" @click="create"><Icon name="plus" />{{ t('创建并进入画布') }}</button>
             </div>
             <div class="b-blank-meta">
               <div class="out-strip" :class="{ warn: !!outPath.mark }" :title="outPath.head + outPath.mark + outPath.tail">
                 <span class="os-path">
-                  <span class="os-lbl">输出</span>
+                  <span class="os-lbl">{{ t('输出') }}</span>
                   <span class="os-val">{{ outPath.head }}<mark v-if="outPath.mark">{{ outPath.mark }}</mark>{{ outPath.tail }}</span>
                 </span>
-                <span class="os-note">含 spec.yaml · drafts/</span>
+                <span class="os-note">{{ t('含 spec.yaml · drafts/') }}</span>
               </div>
-              <span v-if="prefixBad" class="cls-rule bad">类名前缀只能含字母和数字，且以字母开头</span>
-              <span v-else-if="prefixOk" class="cls-rule">类名预览：<span class="mono accent">GF{{ prefix.trim() }}&lt;页面id&gt;</span></span>
-              <span v-else class="cls-rule">类名 = <span class="mono">GF + 前缀 + 页面id</span></span>
+              <span v-if="prefixBad" class="cls-rule bad">{{ t('类名前缀只能含字母和数字，且以字母开头') }}</span>
+              <span v-else-if="prefixOk" class="cls-rule">{{ t('类名预览：') }}<span class="mono accent">GF{{ prefix.trim() }}{{ t('<页面id>') }}</span></span>
+              <span v-else class="cls-rule">{{ t('类名 =') }} <span class="mono">{{ t('GF + 前缀 + 页面id') }}</span></span>
             </div>
             <div v-if="createError" class="err-text" style="margin-top: 0">{{ createError }}</div>
           </div>
@@ -290,13 +297,13 @@ function when(t: number): string {
           <div class="b-pdf-col">
             <div class="b-pdf-panel">
               <div>
-                <div class="pdf-box-title"><Icon name="file-text" />从 PDF 新建</div>
-                <div class="pdf-box-desc">WPS / Excel 导出的多页 PDF，每页一个 sheet；可选其中几页，各自新建需求包。</div>
+                <div class="pdf-box-title"><Icon name="file-text" />{{ t('从 PDF 新建') }}</div>
+                <div class="pdf-box-desc">{{ t('WPS / Excel 导出的多页 PDF，每页一个 sheet；可选其中几页，各自新建需求包。') }}</div>
                 <div v-if="pdfMsg" class="err-text" style="margin-top: 6px">{{ pdfMsg }}</div>
               </div>
               <div class="pdf-act-row">
-                <span class="pdf-hint">支持拖入窗口 / ⌘V</span>
-                <button class="btn" @click="choosePdf"><Icon name="file-text" />选择 PDF…</button>
+                <span class="pdf-hint">{{ t('支持拖入窗口 / ⌘V') }}</span>
+                <button class="btn" @click="choosePdf"><Icon name="file-text" />{{ t('选择 PDF…') }}</button>
               </div>
             </div>
           </div>
@@ -307,10 +314,10 @@ function when(t: number): string {
       <section class="card b-open-card">
         <div class="card-head">
           <h2>
-            <span class="t"><Icon name="folder-open" />打开需求包<span class="sub-count">最近打开 · {{ recent.length }} 个</span></span>
+            <span class="t"><Icon name="folder-open" />{{ t('打开需求包') }}<span class="sub-count">{{ t('最近打开 · {n} 个', { n: recent.length }) }}</span></span>
             <span class="head-r">
-              <span class="open-tip">支持任意含 spec.yaml 的文件夹</span>
-              <button class="btn" @click="chooseOpen"><Icon name="folder-open" />打开文件夹… <span class="kbd">⌘O</span></button>
+              <span class="open-tip">{{ t('支持任意含 spec.yaml 的文件夹') }}</span>
+              <button class="btn" @click="chooseOpen"><Icon name="folder-open" />{{ t('打开文件夹…') }} <span class="kbd">⌘O</span></button>
             </span>
           </h2>
         </div>
@@ -321,11 +328,11 @@ function when(t: number): string {
             <div class="batch-hd">
               <div class="batch-hd-l">
                 <Icon name="file-text" />
-                <b>本次 PDF 导入</b>
-                <span class="badge ok">已拆图 {{ batch.group.done }} / {{ batch.group.total }}</span>
+                <b>{{ t('本次 PDF 导入') }}</b>
+                <span class="badge ok">{{ t('已拆图 {done} / {total}', { done: batch.group.done, total: batch.group.total }) }}</span>
                 <span class="batch-mini-bar"><i :style="{ width: `${(batch.group.done / batch.group.total) * 100}%` }" /></span>
               </div>
-              <button v-if="nextPending" class="btn sm primary" @click="openNext">继续拆：{{ nextPending.name }}<Icon name="arrow-right" /></button>
+              <button v-if="nextPending" class="btn sm primary" @click="openNext">{{ t('继续拆：{name}', { name: nextPending.name }) }}<Icon name="arrow-right" /></button>
             </div>
             <div class="batch-list">
               <div v-for="r in batch.group.items" :key="r.path" class="batch-row" :class="{ done: !r.pendingSplit, next: r.path === nextPending?.path }">
@@ -333,31 +340,31 @@ function when(t: number): string {
                 <div class="batch-info">
                   <div class="br1">
                     <b :title="r.name">{{ r.name }}</b>
-                    <span v-if="r.pendingSplit" class="badge pending-split">待拆图</span>
-                    <span v-else class="badge ok"><Icon name="check" />已拆图 · {{ r.pages }} 页</span>
+                    <span v-if="r.pendingSplit" class="badge pending-split">{{ t('待拆图') }}</span>
+                    <span v-else class="badge ok"><Icon name="check" />{{ t('已拆图 · {n} 页', { n: r.pages }) }}</span>
                     <span v-if="r.prefix" class="badge">GF{{ r.prefix }}</span>
                   </div>
                   <div class="br2" :title="r.path">{{ r.codeDir || tilde(r.path) }}</div>
                 </div>
-                <button class="btn sm" :class="{ primary: r.path === nextPending?.path }" :disabled="r.exists === false" @click="openDir(r.path)">{{ r.pendingSplit ? '打开并拆图' : '打开画布' }}</button>
-                <button class="btn sm more-btn" title="更多" aria-label="更多" @click="toggleMenu(r, $event)"><Icon name="more-horizontal" /></button>
+                <button class="btn sm" :class="{ primary: r.path === nextPending?.path }" :disabled="r.exists === false" @click="openDir(r.path)">{{ r.pendingSplit ? t('打开并拆图') : t('打开画布') }}</button>
+                <button class="btn sm more-btn" :title="t('更多')" :aria-label="t('更多')" @click="toggleMenu(r, $event)"><Icon name="more-horizontal" /></button>
               </div>
             </div>
           </div>
-          <div v-if="!recent.length" class="empty-recent">还没有打开过需求包</div>
+          <div v-if="!recent.length" class="empty-recent">{{ t('还没有打开过需求包') }}</div>
           <TransitionGroup tag="div" name="recent-list" class="b-recent-grid" @before-leave="pinLeaving">
             <div v-for="r in batch.rest" :key="r.path" class="row-item">
               <button class="row-btn" :class="{ gone: r.exists === false }" :disabled="r.exists === false" :title="r.path" @click="openDir(r.path)">
                 <div class="r1">
                   <b>{{ r.name }}</b>
-                  <span class="badge">{{ r.pages }} 页</span>
-                  <span v-if="r.designErrors === 0" class="badge ok">设计门通过{{ r.designWarns ? ` · ${r.designWarns} 警` : '' }}</span>
-                  <span v-else class="badge err">设计门 {{ r.designErrors }} 错</span>
+                  <span class="badge">{{ t('{n} 页', { n: r.pages }) }}</span>
+                  <span v-if="r.designErrors === 0" class="badge ok">{{ t('设计门通过') }}{{ r.designWarns ? t(' · {n} 警', { n: r.designWarns }) : '' }}</span>
+                  <span v-else class="badge err">{{ t('设计门 {n} 错', { n: r.designErrors }) }}</span>
                   <span class="when">{{ when(r.openedAt) }}</span>
                 </div>
                 <div class="r2">{{ tilde(r.path) }}</div>
               </button>
-              <button class="btn sm more-btn" title="更多" aria-label="更多" @click="toggleMenu(r, $event)"><Icon name="more-horizontal" /></button>
+              <button class="btn sm more-btn" :title="t('更多')" :aria-label="t('更多')" @click="toggleMenu(r, $event)"><Icon name="more-horizontal" /></button>
             </div>
           </TransitionGroup>
         </div>
@@ -369,18 +376,18 @@ function when(t: number): string {
       <div class="drop-frame">
         <div class="drop-card">
           <div class="drop-icon-circle"><Icon name="file-text" /></div>
-          <h3>松开以从 PDF 新建需求包</h3>
-          <p>将打开「导入多页 PDF」窗口，逐页选择要新建的模块并填写模块名与类名前缀。</p>
-          <div class="drop-target-pill"><span>写入工作区</span><span class="mono">{{ (repo.trim() || '<trunk 根目录>') + '/ModuleDocs/Specs/' }}</span></div>
-          <div class="drop-sub-note">仅接受 PDF；普通截图请先打开需求包后再拖入画布</div>
+          <h3>{{ t('松开以从 PDF 新建需求包') }}</h3>
+          <p>{{ t('将打开「导入多页 PDF」窗口，逐页选择要新建的模块并填写模块名与类名前缀。') }}</p>
+          <div class="drop-target-pill"><span>{{ t('写入工作区') }}</span><span class="mono">{{ (repo.trim() || t('<trunk 根目录>')) + '/ModuleDocs/Specs/' }}</span></div>
+          <div class="drop-sub-note">{{ t('仅接受 PDF；普通截图请先打开需求包后再拖入画布') }}</div>
         </div>
       </div>
     </div>
   </div>
   <Transition name="menu-pop">
     <div v-if="menu" class="menu row-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" role="menu">
-      <button role="menuitem" @click="removeFromList(menu.r)"><Icon name="x" />从列表移除</button>
-      <button role="menuitem" class="danger" :disabled="menu.r.exists === false" :title="menu.r.exists === false ? '文件夹已不存在' : ''" @click="askTrash(menu.r)"><Icon name="trash-2" />删除需求包…</button>
+      <button role="menuitem" @click="removeFromList(menu.r)"><Icon name="x" />{{ t('从列表移除') }}</button>
+      <button role="menuitem" class="danger" :disabled="menu.r.exists === false" :title="menu.r.exists === false ? t('文件夹已不存在') : ''" @click="askTrash(menu.r)"><Icon name="trash-2" />{{ t('删除需求包…') }}</button>
     </div>
   </Transition>
   <ConfirmModal />
@@ -398,7 +405,8 @@ function when(t: number): string {
 /* 顶部通栏 */
 .b-header { flex: none; height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 20px 0 88px; background: rgba(255, 255, 255, 0.94); border-bottom: 1px solid var(--border-base); -webkit-app-region: drag; }
 .b-header.warn { background: #FFFDF7; border-bottom-color: var(--warn-border); }
-.b-h-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.b-h-left { display: flex; align-items: center; gap: 12px; min-width: 0; margin-right: auto; }
+.b-settings { flex: none; width: 28px; justify-content: center; padding: 0; font-size: 14px; }
 .b-h-right { display: flex; align-items: center; gap: 10px; flex: none; font-size: 11px; color: var(--text-tertiary); }
 .brand { flex: none; font-size: 13px; font-weight: 600; }
 .vsep { flex: none; width: 1px; height: 16px; background: var(--border-base); }

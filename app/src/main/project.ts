@@ -8,21 +8,23 @@ import type { ApiDoc } from '../../../spec-core/src/apidoc';
 import { filterSections, parseTests } from '../../../spec-core/src/tests';
 import type { ApiDocDiff, ApiDocResult, OpenResult, PackageData, ParseErrorInfo, Spec, TestsResult, TextCheck } from '../shared/api';
 import { readCanvas } from './canvas';
+import { t } from './i18n';
 
-const REASONS: Record<string, string> = {
-  BAD_INDENT: '缩进不合法',
-  TAB_AS_INDENT: '不能用 Tab 缩进，请改用空格',
-  DUPLICATE_KEY: '同一层出现了重复的键',
-  MULTILINE_IMPLICIT_KEY: '键不能跨行（冒号后缺空格，或引号没闭合）',
-  BLOCK_AS_IMPLICIT_KEY: '同一行内出现了嵌套的冒号；值里含冒号时请用双引号包起来',
-  MISSING_CHAR: '缺少字符（括号或引号没闭合）',
-  UNEXPECTED_TOKEN: '出现了意外的字符',
-  BAD_SCALAR_START: '值不能以这个字符开头，请加引号',
-  BLOCK_IN_FLOW: '流式写法（{ } 或 [ ]）里不能嵌块结构',
-  BAD_DIRECTIVE: '指令行不合法',
-  BAD_ALIAS: '别名引用不合法',
-  UNRESOLVED_ALIAS: '别名没有对应的锚点',
-};
+/** 每次现取，跟着当前语言 */
+const reasons = (): Record<string, string> => ({
+  BAD_INDENT: t('缩进不合法'),
+  TAB_AS_INDENT: t('不能用 Tab 缩进，请改用空格'),
+  DUPLICATE_KEY: t('同一层出现了重复的键'),
+  MULTILINE_IMPLICIT_KEY: t('键不能跨行（冒号后缺空格，或引号没闭合）'),
+  BLOCK_AS_IMPLICIT_KEY: t('同一行内出现了嵌套的冒号；值里含冒号时请用双引号包起来'),
+  MISSING_CHAR: t('缺少字符（括号或引号没闭合）'),
+  UNEXPECTED_TOKEN: t('出现了意外的字符'),
+  BAD_SCALAR_START: t('值不能以这个字符开头，请加引号'),
+  BLOCK_IN_FLOW: t('流式写法（{ } 或 [ ]）里不能嵌块结构'),
+  BAD_DIRECTIVE: t('指令行不合法'),
+  BAD_ALIAS: t('别名引用不合法'),
+  UNRESOLVED_ALIAS: t('别名没有对应的锚点'),
+});
 
 export function describeParseError(dir: string, text: string, err: { code?: string; message: string; linePos?: { line: number; col: number }[] }): ParseErrorInfo {
   const pos = err.linePos?.[0];
@@ -39,7 +41,7 @@ export function describeParseError(dir: string, text: string, err: { code?: stri
     specPath: join(dir, 'spec.yaml'),
     ...(pos ? { line: pos.line, col: pos.col } : {}),
     ...(err.code ? { code: err.code } : {}),
-    reason: (err.code && REASONS[err.code]) || '语法错误',
+    reason: (err.code && reasons()[err.code]) || t('语法错误'),
     rawMessage: raw,
     context,
   };
@@ -49,7 +51,7 @@ export function openPackage(dirIn: string, readOnly = false): OpenResult {
   const dir = resolve(expandHome(dirIn));
   const specPath = join(dir, 'spec.yaml');
   if (!existsSync(specPath)) {
-    return { ok: false, error: { dir, specPath, reason: '这个文件夹里没有 spec.yaml', rawMessage: `找不到 ${specPath}`, context: [] } };
+    return { ok: false, error: { dir, specPath, reason: t('这个文件夹里没有 spec.yaml'), rawMessage: t('找不到 {path}', { path: specPath }), context: [] } };
   }
   const text = readFileSync(specPath, 'utf8');
   const doc = parseDocument(text);

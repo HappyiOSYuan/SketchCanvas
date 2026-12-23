@@ -1,7 +1,10 @@
 import type { ApiDoc } from '../../../spec-core/src/apidoc';
 import type { TestItem } from '../../../spec-core/src/tests';
+import type { LangPref, LangState } from './i18n';
+import type { UpdateApi, UpdateSnapshot } from './updateTypes';
 import type { ApiRef, Finding, Flow, Gate, Link, Screen, Spec } from '../../../spec-core/src/types';
 
+export type { LangPref, LangState, UpdateSnapshot };
 export type { ApiDoc, ApiRef, Finding, Flow, Gate, Link, Screen, Spec, TestItem };
 
 export interface CanvasFile {
@@ -106,7 +109,8 @@ export type CreateResult = { ok: true; dir: string } | { ok: false; message: str
 
 export type MenuAction =
   | 'new' | 'open' | 'save' | 'recheck' | 'save-and-close' | 'undo' | 'redo' | 'paste-image'
-  | 'zoom-in' | 'zoom-out' | 'zoom-fit' | 'zoom-reset' | 'toggle-todo' | 'open-apis' | 'open-flows' | 'copy-kickoff' | 'close-overlay';
+  | 'zoom-in' | 'zoom-out' | 'zoom-fit' | 'zoom-reset' | 'toggle-todo' | 'open-apis' | 'open-flows' | 'copy-kickoff' | 'close-overlay'
+  | 'settings' | 'check-update';
 
 export interface SaApi {
   recentList(): Promise<RecentEntry[]>;
@@ -173,8 +177,15 @@ export interface SaApi {
   /** 红绿灯按钮位置：canvas = 对齐画布顶栏浮岛；default = 开始页 */
   setTrafficLights(mode: 'canvas' | 'default'): Promise<void>;
   closeNow(): Promise<void>;
+  /** 「保存并关闭」没存成：窗口留下，挂着的退出 / 安装请求作废 */
+  closeAborted(): Promise<void>;
+  update: UpdateApi;
   onMenu(cb: (a: MenuAction) => void): () => void;
   homeDir(): Promise<string>;
+  getLang(): Promise<LangState>;
+  /** 保存语言设置并立即生效（菜单重建，所有窗口收到 lang-changed） */
+  setLang(pref: LangPref): Promise<LangState>;
+  onLangChanged(cb: (s: LangState) => void): () => void;
   /** skill/SKILL.md 的绝对路径（开发 = 仓库内；打包 = $SKETCH_CANVAS_HOME 或 ~/Documents/SketchCanvas） */
   skillPath(): Promise<string>;
 }

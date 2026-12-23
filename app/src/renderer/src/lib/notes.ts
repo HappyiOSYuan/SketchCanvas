@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import type { SpecPatch } from '../../../main/saveSpec';
 import { analyzeNotes, markIds } from '../../../../../spec-core/src/notes';
 import type { NoteInfo } from '../../../../../spec-core/src/notes';
@@ -99,6 +100,6 @@ export function landedWhere(n: NoteInfo): string[] {
     return f && m.screen ? `${m.screen} › ${f[1]}` : m.where;
   });
   for (const l of n.lands) out.push(`${l.screen} › ${l.field}`);
-  if (n.manual) out.push('人工检查');
+  if (n.manual) out.push(t('人工检查'));
   return [...new Set(out)];
 }

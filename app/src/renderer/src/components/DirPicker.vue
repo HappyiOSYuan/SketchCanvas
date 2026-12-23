@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import TreeRow from './TreeRow.vue';
+import { t } from '../lib/i18n';
 import type { TreeItem } from './TreeRow.vue';
 
 const props = defineProps<{ repo: string; initial: string }>();
@@ -28,15 +29,15 @@ async function addFolder(parent: TreeItem, name: string) {
 
 <template>
   <div class="modal-mask" @click.self="emit('close')" @keydown.esc="emit('close')">
-    <div class="modal" role="dialog" aria-label="选择新页面代码目录">
-      <header>选择新页面代码目录<small>只列 trunk 的 Modules/ 下的目录；新建的文件夹只记路径，不会真的建目录。</small></header>
+    <div class="modal" role="dialog" :aria-label="t('选择新页面代码目录')">
+      <header>{{ t('选择新页面代码目录') }}<small>{{ t('只列 trunk 的 Modules/ 下的目录；新建的文件夹只记路径，不会真的建目录。') }}</small></header>
       <div class="tree">
         <TreeRow :item="root" :depth="0" :selected="selected" :load="load" @select="selected = $event" @add-folder="addFolder" />
       </div>
       <footer>
         <span class="sel-path" :title="selected">{{ selected }}</span>
-        <button class="btn" @click="emit('close')">取消</button>
-        <button class="btn primary" @click="emit('pick', selected)">选择</button>
+        <button class="btn" @click="emit('close')">{{ t('取消') }}</button>
+        <button class="btn primary" @click="emit('pick', selected)">{{ t('选择') }}</button>
       </footer>
     </div>
   </div>

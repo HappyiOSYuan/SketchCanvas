@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { attachNote, ocrLooksLikePage } from '../lib/splitSheet';
 import type { OcrLine, SheetBox } from '../lib/splitSheet';
+import { t } from '../lib/i18n';
 
 /** 拆图浮层：原图上叠着自动切出的候选框，改完点「建 N 个页面」。框坐标全部用原图像素。 */
 const props = defineProps<{ src: string; width: number; height: number; boxes: SheetBox[]; recognize?: (box: SheetBox) => Promise<OcrLine[] | null>; cancelLabel?: string }>();
@@ -51,7 +52,7 @@ function reattach() {
 const label = (it: Item) => {
   const n = items.value.indexOf(it) + 1;
   if (it.kind === 'page') return `#${n}`;
-  return it.attachTo === null ? `#${n} 说明 → 无` : `#${n} 说明 → #${numOf(it.attachTo)}`;
+  return it.attachTo === null ? t('#{n} 说明 → 无', { n }) : t('#{n} 说明 → #{m}', { n, m: numOf(it.attachTo) });
 };
 const boxStyle = (it: Item) => ({ left: `${it.x * scale.value}px`, top: `${it.y * scale.value}px`, width: `${it.w * scale.value}px`, height: `${it.h * scale.value}px` });
 const toolStyle = computed(() => {
@@ -97,10 +98,10 @@ const toImg = (e: PointerEvent) => {
 };
 function onDown(e: PointerEvent) {
   if (e.button !== 0) return;
-  const t = e.target as HTMLElement;
+  const el = e.target as HTMLElement;
   const p = toImg(e);
-  const handle = t.closest('.sh') as HTMLElement | null;
-  const boxEl = t.closest('.sbox') as HTMLElement | null;
+  const handle = el.closest('.sh') as HTMLElement | null;
+  const boxEl = el.closest('.sbox') as HTMLElement | null;
   if (boxEl) {
     const uid = Number(boxEl.dataset.uid);
     const it = items.value.find((x) => x.uid === uid);
@@ -213,8 +214,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="split-mask" role="dialog" aria-label="拆图">
-    <div class="split-head"><b>这张图里像是有多个页面</b><small>点框选中，拖边角改大小，Delete 删除；空白处拖一下加新框</small></div>
+  <div class="split-mask" role="dialog" :aria-label="t('拆图')">
+    <div class="split-head"><b>{{ t('这张图里像是有多个页面') }}</b><small>{{ t('点框选中，拖边角改大小，Delete 删除；空白处拖一下加新框') }}</small></div>
     <div ref="stage" class="split-stage">
       <div ref="wrap" class="split-wrap" data-test="split-wrap" :style="{ width: `${dispW}px`, height: `${dispH}px` }" @pointerdown="onDown">
         <img :src="src" alt="" />
@@ -230,13 +231,13 @@ onBeforeUnmount(() => {
         <div v-if="ghost" class="sbox" :style="{ left: `${ghost.x * scale}px`, top: `${ghost.y * scale}px`, width: `${ghost.w * scale}px`, height: `${ghost.h * scale}px`, pointerEvents: 'none' }" />
         <div v-if="sel" class="stool" :style="toolStyle" @pointerdown.stop>
           <span class="seg">
-            <button :class="{ on: sel.kind === 'page' }" @click="setKind('page')">页面</button>
-            <button :class="{ on: sel.kind === 'note' }" @click="setKind('note')">说明</button>
+            <button :class="{ on: sel.kind === 'page' }" @click="setKind('page')">{{ t('页面') }}</button>
+            <button :class="{ on: sel.kind === 'note' }" @click="setKind('note')">{{ t('说明') }}</button>
           </span>
           <template v-if="sel.kind === 'note'">
-            <label>挂到
-              <select :value="sel.attachTo ?? ''" aria-label="挂到哪个页面" @change="setAttach(($event.target as HTMLSelectElement).value)">
-                <option value="">不挂（跳过）</option>
+            <label>{{ t('挂到') }}
+              <select :value="sel.attachTo ?? ''" :aria-label="t('挂到哪个页面')" @change="setAttach(($event.target as HTMLSelectElement).value)">
+                <option value="">{{ t('不挂（跳过）') }}</option>
                 <option v-for="p in pages" :key="p.uid" :value="p.uid">#{{ numOf(p.uid) }}</option>
               </select>
             </label>
@@ -245,12 +246,12 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="split-foot">
-      <span data-test="split-count">{{ pageCount }} 个页面、{{ noteCount }} 段说明</span>
-      <label><input v-model="saveOverview" type="checkbox" />原图存为总览图</label>
+      <span data-test="split-count">{{ t('{pages} 个页面、{notes} 段说明', { pages: pageCount, notes: noteCount }) }}</span>
+      <label><input v-model="saveOverview" type="checkbox" />{{ t('原图存为总览图') }}</label>
       <span class="sp" />
-      <button class="btn" @click="emit('whole')">整张当一页</button>
-      <button class="btn" @click="emit('cancel')">{{ props.cancelLabel || '取消' }}</button>
-      <button class="btn primary" :disabled="!pageCount" data-test="split-ok" @click="confirm">建 {{ pageCount }} 个页面</button>
+      <button class="btn" @click="emit('whole')">{{ t('整张当一页') }}</button>
+      <button class="btn" @click="emit('cancel')">{{ props.cancelLabel || t('取消') }}</button>
+      <button class="btn primary" :disabled="!pageCount" data-test="split-ok" @click="confirm">{{ t('建 {n} 个页面', { n: pageCount }) }}</button>
     </div>
   </div>
 </template>

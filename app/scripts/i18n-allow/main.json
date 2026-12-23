@@ -1,0 +1,3 @@
+[
+  { "file": "src/main/shot.ts", "text": "*", "reason": "截图脚本：示例数据、写进 spec 的内容和开发者输出，不是界面" }
+]
