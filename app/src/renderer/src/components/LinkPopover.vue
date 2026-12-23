@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../lib/i18n';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Link } from '../../../shared/api';
 import { deviationText } from '../lib/deviation';
@@ -25,9 +26,9 @@ const NO_TARGET = new Set(['stay', 'pop', 'dismiss']);
 const problem = computed(() => {
   const l = link.value;
   if (!l) return '';
-  if (!String(l.trigger ?? '').trim()) return '触发还没填完（选类型，并按提示填名称）';
-  if (!NO_TARGET.has(l.action) && !l.to) return `${l.action} 必须选目标页`;
-  if (l.deviation !== undefined && deviationText(l.deviation).trim() === '') return '偏离必须写原因（S13）';
+  if (!String(l.trigger ?? '').trim()) return t('触发还没填完（选类型，并按提示填名称）');
+  if (!NO_TARGET.has(l.action) && !l.to) return t('{action} 必须选目标页', { action: l.action });
+  if (l.deviation !== undefined && deviationText(l.deviation).trim() === '') return t('偏离必须写原因（S13）');
   return '';
 });
 
@@ -133,23 +134,23 @@ watch(() => store.ui.reveal?.tick, () => { setTimeout(() => { void place(); }, 4
 </script>
 
 <template>
-  <div v-if="link" ref="root" class="lp" :class="{ flip: pos.flip, noarrow: pos.moved }" role="dialog" aria-label="连线" :style="{ left: pos.left + 'px', top: pos.top + 'px', '--arrow-x': pos.arrowX + 'px' }">
+  <div v-if="link" ref="root" class="lp" :class="{ flip: pos.flip, noarrow: pos.moved }" role="dialog" :aria-label="t('连线')" :style="{ left: pos.left + 'px', top: pos.top + 'px', '--arrow-x': pos.arrowX + 'px' }">
     <div class="lp-head">
-      <b>{{ isNew ? '新建连线' : '编辑连线' }}</b>
+      <b>{{ isNew ? t('新建连线') : t('编辑连线') }}</b>
       <span class="mono lp-ft">{{ link.from }}<Icon name="arrow-right" />{{ link.to || '…' }}</span>
-      <button class="btn sm" aria-label="关闭" @click="close"><Icon name="x" /></button>
+      <button class="btn sm" :aria-label="t('关闭')" @click="close"><Icon name="x" /></button>
     </div>
     <div class="lp-body">
       <LinkForm :key="pop?.kind === 'edit' ? `e${pop.index}` : 'n'" id-prefix="lp" :model-value="link" :targets="targets" @update:model-value="onChange" />
     </div>
     <div class="lp-foot">
       <span v-if="isNew && problem" class="lp-problem">{{ problem }}</span>
-      <span v-else-if="!isNew" class="lp-hint">修改即时写入（⌘Z 可撤销）</span>
+      <span v-else-if="!isNew" class="lp-hint">{{ t('修改即时写入（⌘Z 可撤销）') }}</span>
       <span class="sp" />
-      <button v-if="!isNew" class="btn sm danger" @click="remove"><Icon name="trash-2" />删除连线</button>
-      <button v-if="isNew" class="btn sm" @click="close">取消</button>
-      <button v-if="isNew" class="btn sm primary" :disabled="!!problem" @click="add">添加连线</button>
-      <button v-else class="btn sm" @click="close">完成</button>
+      <button v-if="!isNew" class="btn sm danger" @click="remove"><Icon name="trash-2" />{{ t('删除连线') }}</button>
+      <button v-if="isNew" class="btn sm" @click="close">{{ t('取消') }}</button>
+      <button v-if="isNew" class="btn sm primary" :disabled="!!problem" @click="add">{{ t('添加连线') }}</button>
+      <button v-else class="btn sm" @click="close">{{ t('完成') }}</button>
     </div>
   </div>
 </template>

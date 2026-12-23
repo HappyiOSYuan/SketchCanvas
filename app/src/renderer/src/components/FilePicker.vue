@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import TreeRow from './TreeRow.vue';
+import { t } from '../lib/i18n';
 import type { TreeItem } from './TreeRow.vue';
 
 const props = defineProps<{ repo: string; initial: string; fallbackDir: string }>();
@@ -36,15 +37,15 @@ onMounted(async () => {
 
 <template>
   <div class="modal-mask" @click.self="emit('close')" @keydown.esc="emit('close')">
-    <div class="modal" role="dialog" aria-label="选择工程里已有的页面文件">
-      <header>选择工程里已有的页面文件<small>只读：从工程根目录开始，列目录和 .swift / .h / .m 文件（已隐藏 Pods、Tools、*.xcodeproj 等非代码项），选中后读出里面的类名。</small></header>
+    <div class="modal" role="dialog" :aria-label="t('选择工程里已有的页面文件')">
+      <header>{{ t('选择工程里已有的页面文件') }}<small>{{ t('只读：从工程根目录开始，列目录和 .swift / .h / .m 文件（已隐藏 Pods、Tools、*.xcodeproj 等非代码项），选中后读出里面的类名。') }}</small></header>
       <div class="tree">
         <TreeRow :item="root" :depth="0" :selected="selected" :load="load" :load-files="loadFiles" @select="selected = $event" />
       </div>
       <footer>
-        <span class="sel-path" :title="selected">{{ selected || '还没选文件' }}</span>
-        <button class="btn" @click="emit('close')">取消</button>
-        <button class="btn primary" :disabled="!isFile" @click="emit('pick', selected)">选择</button>
+        <span class="sel-path" :title="selected">{{ selected || t('还没选文件') }}</span>
+        <button class="btn" @click="emit('close')">{{ t('取消') }}</button>
+        <button class="btn primary" :disabled="!isFile" @click="emit('pick', selected)">{{ t('选择') }}</button>
       </footer>
     </div>
   </div>

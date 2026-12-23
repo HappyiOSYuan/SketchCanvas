@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import type { SpecPatch } from '../../../main/saveSpec';
 import { analyzeNotes, markIds } from '../../../../../spec-core/src/notes';
 import type { NoteInfo } from '../../../../../spec-core/src/notes';
@@ -5,11 +6,9 @@ import type { Note } from '../../../../../spec-core/src/types';
 import type { Screen, Spec } from '../../../shared/api';
 import { splitNoteText } from './noteSplit';
 import type { OcrLine } from './noteSplit';
+import { arr, isObj } from './guards';
 
 export type { Note };
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
 export const notesOf = (spec: Spec): Note[] => arr<Note>(spec?.module?.notes).filter(isObj) as Note[];
 
@@ -101,6 +100,6 @@ export function landedWhere(n: NoteInfo): string[] {
     return f && m.screen ? `${m.screen} › ${f[1]}` : m.where;
   });
   for (const l of n.lands) out.push(`${l.screen} › ${l.field}`);
-  if (n.manual) out.push('人工检查');
+  if (n.manual) out.push(t('人工检查'));
   return [...new Set(out)];
 }

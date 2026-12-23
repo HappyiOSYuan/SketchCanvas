@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { saveSpec } from '../src/main/saveSpec';
 import { checkSpec } from '../../spec-core/src/index';

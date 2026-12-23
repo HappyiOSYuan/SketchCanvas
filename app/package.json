@@ -1,6 +1,6 @@
 {
   "name": "sketch-canvas-app",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "description": "Sketch Canvas 需求包画布",
   "main": "./out/main/index.js",
@@ -13,9 +13,10 @@
     "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json",
     "typecheck:core": "npm --prefix ../spec-core run typecheck",
     "test": "vitest run",
+    "i18n:scan": "node scripts/i18n-scan.mjs",
     "shot": "npm run build:native && electron-vite build && electron . --shot",
-    "dist": "npm run build:native && electron-vite build && electron-builder --mac dir --universal -c.mac.identity=\"$(node scripts/sign-identity.mjs)\"",
-    "dist:share": "npm run build:native && electron-vite build && electron-builder --mac dmg --universal",
+    "dist": "npm run build:native && electron-vite build && electron-builder --mac dir --universal --publish never -c.mac.identity=\"$(node scripts/sign-identity.mjs)\"",
+    "dist:share": "npm run build:native && electron-vite build && electron-builder --mac dmg zip --universal --publish never",
     "install:app": "rm -rf \"/Applications/Sketch Canvas.app\" && ditto \"dist/mac-universal/Sketch Canvas.app\" \"/Applications/Sketch Canvas.app\""
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "electron": "^33.0.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^2.3.0",
+    "fast-check": "^4.11.1",
     "typescript": "^5.6.0",
     "vite": "^5.4.0",
     "vitest": "^2.1.0",

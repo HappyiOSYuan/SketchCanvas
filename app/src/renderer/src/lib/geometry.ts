@@ -52,7 +52,7 @@ export function labelWidth(text: string): number {
 export const LABEL_H = 20;
 
 export interface RectLike { x: number; y: number; w: number; h: number }
-const hit = (a: RectLike, b: RectLike, gap: number) =>
+export const rectsOverlap = (a: RectLike, b: RectLike, gap = 0): boolean =>
   a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
 /** 曲线在 t 处的单位法线，朝上（y 为负）；线完全竖直时朝左。 */
@@ -74,7 +74,7 @@ export function nudgeLabel(rect: RectLike, normal: Pt, obstacles: RectLike[], ga
   let off = { x: 0, y: 0 };
   let r = rect;
   for (let i = 0; i <= 2; i++) {
-    if (!obstacles.some((o) => hit(r, o, gap))) return { rect: r, off, ok: true };
+    if (!obstacles.some((o) => rectsOverlap(r, o, gap))) return { rect: r, off, ok: true };
     if (i === 2) break;
     off = { x: off.x + normal.x * LABEL_H, y: off.y + normal.y * LABEL_H };
     r = { ...rect, x: rect.x + off.x, y: rect.y + off.y };

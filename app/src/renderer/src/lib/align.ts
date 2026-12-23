@@ -53,20 +53,26 @@ export function alignSnap(box: Box, others: Box[], threshold: number, grid: numb
   return { x, y, guides };
 }
 
+/** 分行：按中心 y 排，和行首的中心差 < 较矮者一半高算同一行；返回每行的下标 */
+export function groupRows(boxes: { y: number; h: number }[]): number[][] {
+  const cy = (i: number) => boxes[i].y + boxes[i].h / 2;
+  const rows: number[][] = [];
+  for (const i of boxes.map((_, i) => i).sort((a, b) => cy(a) - cy(b))) {
+    const last = rows[rows.length - 1];
+    const ref = last?.[0];
+    if (last && Math.abs(cy(i) - cy(ref)) < Math.min(boxes[i].h, boxes[ref].h) / 2) last.push(i);
+    else rows.push([i]);
+  }
+  return rows;
+}
+
 /**
  * 给一批新页面排行：y 接近的（中心差 < 较矮者一半高）算一行；同一行顶边取该行最小 y 并按 grid 取整，
  * 行内按 x 排序、水平间距至少 gap（不够就往右推）。返回与输入同序的位置。
  */
 export function alignRows(boxes: Box[], grid: number, gap: number): { x: number; y: number }[] {
   const round = (v: number) => (grid > 0 ? Math.round(v / grid) * grid : v);
-  const order = boxes.map((_, i) => i).sort((a, b) => boxes[a].y + boxes[a].h / 2 - (boxes[b].y + boxes[b].h / 2));
-  const rows: number[][] = [];
-  for (const i of order) {
-    const last = rows[rows.length - 1];
-    const ref = last?.[0];
-    if (last && Math.abs(boxes[i].y + boxes[i].h / 2 - (boxes[ref].y + boxes[ref].h / 2)) < Math.min(boxes[i].h, boxes[ref].h) / 2) last.push(i);
-    else rows.push([i]);
-  }
+  const rows = groupRows(boxes);
   const out = boxes.map((b) => ({ x: round(b.x), y: round(b.y) }));
   for (const row of rows) {
     const top = round(Math.min(...row.map((i) => boxes[i].y)));

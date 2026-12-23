@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { autoBranchFields, endpointBase, findEntry, parseApiDoc, valuesOf } from './apidoc.js';
+import { autoBranchFields, endpointBase, findEntry, parseApiDoc, responseFields, topName, valuesOf } from './apidoc.js';
 import type { ApiDoc, ApiEntry } from './apidoc.js';
 import type { Finding } from './types.js';
+import { isObj } from './util.js';
 
 export interface ApiDocChange {
   kind: 'removed' | 'moved' | 'param_required_added' | 'branch_values_changed' | 'fields_changed';
@@ -31,12 +32,18 @@ export function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
+/** 锁里的条目结构不对 = 坏锁（后面的对比会直接读这些字段） */
+function isEntry(e: unknown): boolean {
+  const rows = (v: unknown) => Array.isArray(v) && v.every((f) => isObj(f) && typeof f.name === 'string' && typeof f.desc === 'string');
+  return isObj(e) && ['ref', 'title', 'endpoint', 'endpointName'].every((k) => typeof e[k] === 'string') && rows(e.fields) && rows(e.params);
+}
+
 export function readApiDocLock(specDir: string): ApiDocLock | undefined {
   const p = join(specDir, API_DOC_LOCK_FILE);
   if (!existsSync(p)) return undefined;
   try {
     const j = JSON.parse(readFileSync(p, 'utf8'));
-    if (!j || j.version !== 1 || typeof j.sha256 !== 'string' || !Array.isArray(j.entries)) return undefined;
+    if (!j || j.version !== 1 || typeof j.sha256 !== 'string' || !Array.isArray(j.entries) || !j.entries.every(isEntry)) return undefined;
     return {
       version: 1,
       source: String(j.source ?? ''),
@@ -57,17 +64,6 @@ export function writeApiDocLock(specDir: string, source: string, path: string, t
     entries: parseApiDoc(text).entries,
   };
   writeFileSync(join(specDir, API_DOC_LOCK_FILE), JSON.stringify(lock, null, 2) + '\n');
-}
-
-type Obj = Record<string, any>;
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const topName = (n: string) => n.split(/[[.]/)[0];
-
-/** 返回字段（同 check.ts 的 responseFields，这里自带一份以免循环依赖） */
-function respFields(entry: ApiEntry): string[] {
-  const names = entry.fields.map((f) => f.name).filter(Boolean);
-  if (names.length && names.every((n) => n.startsWith('[].'))) return names.map((n) => n.slice(3)).filter((n) => !/[[.]/.test(n));
-  return names.filter((n) => !/[[.]/.test(n) && n !== 'data');
 }
 
 const plusMinus = (a: string[], b: string[]) => {
@@ -144,7 +140,7 @@ export function diffApiDocs(oldDoc: ApiDoc, newDoc: ApiDoc, spec: unknown): ApiD
       if (d.add.length || d.del.length) changes.push({ kind: 'branch_values_changed', endpoint: old.endpointName, detail: `${f} 取值 ${d.text}`, screens });
     }
     if (old.fieldsKnown && now.fieldsKnown) {
-      const d = plusMinus(respFields(old), respFields(now));
+      const d = plusMinus(responseFields(old), responseFields(now));
       if (d.add.length || d.del.length) changes.push({ kind: 'fields_changed', endpoint: old.endpointName, detail: `返回字段 ${d.text}`, screens });
     }
   }

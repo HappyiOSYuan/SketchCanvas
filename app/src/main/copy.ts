@@ -3,6 +3,7 @@ import { join, resolve, sep } from 'node:path';
 import type { CanvasFile } from '../shared/api';
 import { atomicWrite } from './atomic';
 import { writeCanvas } from './canvas';
+import { t } from './i18n';
 
 export type SaveCopyResult = { ok: true; dir: string } | { ok: false; message: string };
 
@@ -13,9 +14,9 @@ export type SaveCopyResult = { ok: true; dir: string } | { ok: false; message: s
 export function saveCopy(srcDir: string, destIn: string, canvas: CanvasFile, specText: string): SaveCopyResult {
   const src = resolve(srcDir);
   const dest = resolve(destIn);
-  if (dest === src || dest.startsWith(src + sep)) return { ok: false, message: '副本不能放在原来的需求包文件夹里' };
+  if (dest === src || dest.startsWith(src + sep)) return { ok: false, message: t('副本不能放在原来的需求包文件夹里') };
   try {
-    if (existsSync(join(dest, 'spec.yaml'))) return { ok: false, message: '这个文件夹里已经有 spec.yaml，换一个空文件夹' };
+    if (existsSync(join(dest, 'spec.yaml'))) return { ok: false, message: t('这个文件夹里已经有 spec.yaml，换一个空文件夹') };
     mkdirSync(dest, { recursive: true });
     if (existsSync(src)) {
       for (const name of readdirSync(src)) {
@@ -27,7 +28,7 @@ export function saveCopy(srcDir: string, destIn: string, canvas: CanvasFile, spe
     writeCanvas(dest, canvas);
   } catch (err) {
     const ex = err as NodeJS.ErrnoException;
-    return { ok: false, message: `${ex.code ? `（${ex.code}）` : ''}${ex.message}` };
+    return { ok: false, message: ex.code ? t('（{code}）{reason}', { code: ex.code, reason: ex.message }) : ex.message };
   }
   return { ok: true, dir: dest };
 }

@@ -72,6 +72,7 @@ function tablesIn(lines: string[], fence: boolean[], from: number, to: number): 
 const HEAD = /^(#{1,4})\s+(.*?)\s*#*\s*$/;
 const REF = /^(\d+(?:\.\d+)*)\s*(?:[.、．]\s*|\s+)(.*)$/;
 const REF_END = /^(\d+(?:\.\d+)*)[.、．]?$/;
+const NAME_LINE = /^\s*\*{0,2}接口名\s*\d*\s*[:：]/;
 
 export function parseApiDoc(md: string): ApiDoc {
   const lines = md.split('\n').map((l) => l.replace(/\r$/, ''));
@@ -107,42 +108,27 @@ export function parseApiDoc(md: string): ApiDoc {
     groupOf.push(groupStart.length - 1);
   });
 
-  const nearestBefore = (line: number, test: (l: string, i: number) => boolean): number => {
-    for (let i = line - 1; i >= 0; i--) if (!fence[i] && test(lines[i], i)) return i;
-    return -1;
+  // before[i] = 第 i 行之前、最近一条（围栏外的）匹配行
+  const lastBefore = (re: RegExp): number[] => {
+    let last = -1;
+    return lines.map((l, i) => { const prev = last; if (!fence[i] && re.test(l)) last = i; return prev; });
   };
+  const headBefore = lastBefore(HEAD);
+  const nameBefore = lastBefore(NAME_LINE);
+  const summaryBefore = lastBefore(/简要描述/);
 
-  const entries: ApiEntry[] = [];
-  hits.forEach((h, k) => {
-    const g = groupOf[k];
-    const from = groupStart[g];
+  // 同一组的接口行共用一段正文，范围内的查找每组只做一次
+  const groups = groupStart.map((from, g) => {
     const to = g + 1 < groupStart.length ? groupStart[g + 1] : lines.length;
-
-    // 名称 / ref
-    const hi = nearestBefore(h.line, (l) => HEAD.test(l));
-    const ni = nearestBefore(h.line, (l) => /^\s*\*{0,2}接口名\s*\d*\s*[:：]/.test(l));
-    let ref = '';
-    let title = '';
-    if (hi >= 0) {
-      const t = clean(lines[hi].match(HEAD)![2]);
-      const m = t.match(REF) ?? t.match(REF_END);
-      if (m) { ref = m[1]; title = (m[2] ?? '').trim(); } else title = t;
-    }
-    if (ni > hi) title = clean(lines[ni].replace(/^\s*\*{0,2}接口名\s*\d*\s*[:：]/, ''));
-    if (!title) {
-      const si = nearestBefore(h.line, (l) => /简要描述/.test(l));
-      if (si >= 0) {
-        const nx = lines.slice(si + 1, si + 4).find((x) => x.trim() !== '');
-        if (nx) title = clean(nx.replace(/^\s*[-*]\s+/, ''));
-      }
-    }
-
-    // 请求方式
-    let methodRaw = '';
-    const inline = lines[h.line].slice(lines[h.line].indexOf(h.path) + h.path.length).match(/方式\s*[:：]\s*(.+?)\s*$/);
-    if (inline) methodRaw = inline[1];
-    else {
-      for (let i = from; i < to && !methodRaw; i++) {
+    const firstIn = (test: (l: string) => boolean): number => {
+      for (let i = from; i < to; i++) if (!fence[i] && test(lines[i])) return i;
+      return -1;
+    };
+    let method: string | undefined;
+    const methodRaw = (): string => {
+      if (method !== undefined) return method;
+      method = '';
+      for (let i = from; i < to && !method; i++) {
         if (fence[i]) continue;
         const m = lines[i].match(/请求方式\s*[:：]?\s*\*{0,2}\s*(.*)$/);
         if (!m) continue;
@@ -151,13 +137,47 @@ export function parseApiDoc(md: string): ApiDoc {
           const nx = lines.slice(i + 1, i + 4).find((x) => x.trim() !== '');
           v = nx ? clean(nx.replace(/^\s*[-*]\s+/, '')) : '';
         }
-        if (v) methodRaw = v;
+        if (v) method = v;
+      }
+      return method;
+    };
+    return {
+      tables: tablesIn(lines, fence, from, to),
+      markerAt: firstIn((l) => l.includes('返回参数说明')),
+      retLineAt: firstIn((l) => /返回/.test(l)),
+      methodRaw,
+    };
+  });
+
+  const entries: ApiEntry[] = [];
+  hits.forEach((h, k) => {
+    const { tables, markerAt, retLineAt, methodRaw: groupMethod } = groups[groupOf[k]];
+
+    // 名称 / ref
+    const hi = headBefore[h.line];
+    const ni = nameBefore[h.line];
+    let ref = '';
+    let title = '';
+    if (hi >= 0) {
+      const t = clean(lines[hi].match(HEAD)![2]);
+      const m = t.match(REF) ?? t.match(REF_END);
+      if (m) { ref = m[1]; title = (m[2] ?? '').trim(); } else title = t;
+    }
+    if (ni > hi) title = clean(lines[ni].replace(NAME_LINE, ''));
+    if (!title) {
+      const si = summaryBefore[h.line];
+      if (si >= 0) {
+        const nx = lines.slice(si + 1, si + 4).find((x) => x.trim() !== '');
+        if (nx) title = clean(nx.replace(/^\s*[-*]\s+/, ''));
       }
     }
+
+    // 请求方式
+    const inline = lines[h.line].slice(lines[h.line].indexOf(h.path) + h.path.length).match(/方式\s*[:：]\s*(.+?)\s*$/);
+    const methodRaw = inline ? inline[1] : groupMethod();
     const method = methodRaw ? normMethod(methodRaw) : '';
 
     // 表格
-    const tables = tablesIn(lines, fence, from, to);
     const col = (hdr: string[], re: RegExp) => hdr.findIndex((c) => re.test(c));
     const isParams = (t: Table) => col(t.header, /参数|字段|名称/) >= 0 && col(t.header, /必选|必填/) >= 0;
     const pt = tables.find(isParams);
@@ -173,8 +193,6 @@ export function parseApiDoc(md: string): ApiDoc {
       };
     }) : [];
 
-    const markerAt = lines.findIndex((l, i) => i >= from && i < to && !fence[i] && l.includes('返回参数说明'));
-    const retLineAt = lines.findIndex((l, i) => i >= from && i < to && !fence[i] && /返回/.test(l));
     let rt: Table | undefined;
     if (markerAt >= 0) {
       const t0 = tables.find((t) => t.start > markerAt);
@@ -203,8 +221,18 @@ export function parseApiDoc(md: string): ApiDoc {
   return { entries };
 }
 
+/** 入参名的顶层部分：a[].b / a.b -> a */
+export const topName = (n: string) => n.split(/[[.]/)[0];
+
+/** S15 / 换版对比用的返回字段：数组响应（所有行都以 []. 开头）取 [].x 的 x；否则跳过嵌套行和 data / error.message。 */
+export function responseFields(entry: ApiEntry): string[] {
+  const names = entry.fields.map((f) => f.name).filter(Boolean);
+  if (names.length && names.every((n) => n.startsWith('[].'))) return names.map((n) => n.slice(3)).filter((n) => !/[[.]/.test(n));
+  return names.filter((n) => !/[[.]/.test(n) && n !== 'data');
+}
+
 export function endpointBase(e: string): string {
-  return e.split('/').filter(Boolean).pop() ?? '';
+  return typeof e === 'string' ? e.split('/').filter(Boolean).pop() ?? '' : '';
 }
 
 export type Lookup = { entry?: ApiEntry; error?: string };
@@ -249,8 +277,9 @@ export function autoBranchFields(entry: ApiEntry): BranchField[] {
   return out;
 }
 
-/** when 里抓 字段=值；为空 / =null 视为 null。 */
-export function parseWhen(when: string): [string, string][] {
+/** when 里抓 字段=值；为空 / =null 视为 null。标量按字符串处理，其他形状当作没有条件。 */
+export function parseWhen(raw: unknown): [string, string][] {
+  const when = typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean' ? String(raw) : '';
   const out: [string, string][] = [];
   for (const m of when.matchAll(/([A-Za-z_][\w.]*)\s*(?:==?|为|是)\s*([A-Za-z0-9_]+(?:\s*[/|]\s*[A-Za-z0-9_]+)*)/g)) {
     for (const v of m[2].split(/[/|]/)) out.push([m[1], v.trim()]);

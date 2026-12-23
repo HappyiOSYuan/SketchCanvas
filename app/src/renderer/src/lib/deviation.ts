@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import type { Link } from '../../../shared/api';
 
 type Deviation = Link['deviation'];
@@ -12,7 +13,7 @@ export function deviationText(d: Deviation): string {
 /** 对象形式里不在编辑框中的部分（text、source），只读展示。 */
 export function deviationExtra(d: Deviation): string {
   if (!d || typeof d === 'string') return '';
-  return [d.text, d.source].filter((x) => typeof x === 'string' && x !== '').join('；');
+  return [d.text, d.source].filter((x) => typeof x === 'string' && x !== '').join(t('；'));
 }
 
 /** 改原因后写回：保持原来的形式（对象形式只换 reason，其余键原样）。 */

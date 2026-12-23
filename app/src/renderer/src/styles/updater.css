@@ -1,0 +1,59 @@
+/* 应用更新与设置。更新部分类名 .au- 前缀，设置部分 .set- 前缀；颜色只用 styles.css 的变量。 */
+
+/* ---------- 顶栏胶囊 ---------- */
+.btn.au-pill { position: relative; overflow: hidden; -webkit-app-region: no-drag; flex: none; border-radius: 14px; }
+.btn.au-avail { color: var(--accent); background: var(--accent-bg); border-color: var(--accent-border); }
+.btn.au-ready { color: #fff; background: var(--accent); border-color: var(--accent); }
+.btn.au-ready:hover:not(:disabled) { background: #005bb8; }
+.btn.au-fail { color: var(--err); background: var(--err-bg); border-color: var(--err-border); }
+.au-pill .au-bar { position: absolute; left: 10px; right: 10px; bottom: 2px; height: 2px; background: var(--border-base); }
+.au-pill .au-bar i { display: block; height: 100%; background: var(--accent); }
+
+/* ---------- 更新说明面板 ---------- */
+.au-pan { position: fixed; top: 56px; right: 14px; z-index: 55; width: 404px; max-height: calc(100vh - 70px); display: flex; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16); transform-origin: top right; -webkit-app-region: no-drag; outline: none; }
+.au-hd { display: flex; align-items: flex-start; gap: 12px; padding: 14px 12px 10px 16px; }
+.au-ht { flex: 1; min-width: 0; }
+.au-hd h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.au-hd p { margin: 2px 0 0; font-size: 11.5px; color: var(--text-secondary); }
+.au-hd .au-x { border-color: transparent; }
+.au-err { margin: 0 12px 10px; padding: 10px 12px; border-radius: 8px; background: var(--err-bg); border: 1px solid var(--err-border); }
+.au-et { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--err); }
+.au-err p { margin: 4px 0 0; font-size: 11.5px; color: var(--text-secondary); }
+.au-path { display: block; margin-top: 6px; font: 11px var(--mono); color: var(--text-secondary); overflow-wrap: anywhere; user-select: text; }
+.au-md { flex: 1; min-height: 60px; overflow: auto; margin: 0 12px; padding: 10px 12px; background: var(--bg-subtle); border: 1px solid var(--border-subtle); border-radius: 8px; line-height: 1.6; color: var(--text-secondary); user-select: text; overflow-wrap: anywhere; }
+.au-md h4 { margin: 12px 0 4px; font-size: 12.5px; color: var(--text-primary); }
+.au-md > :first-child { margin-top: 0; }
+.au-md p { margin: 6px 0; }
+.au-md ul, .au-md ol { margin: 0; padding-left: 18px; }
+.au-md a { color: var(--accent); }
+.au-md code { font: 11px var(--mono); padding: 1px 4px; border-radius: 4px; background: var(--bg-surface); color: var(--text-primary); }
+.au-md pre { margin: 6px 0; padding: 8px 10px; border-radius: 6px; background: var(--bg-surface); font: 11px/1.5 var(--mono); overflow-x: auto; }
+.au-md table { border-collapse: collapse; font-size: 11.5px; }
+.au-md th, .au-md td { text-align: left; padding: 4px 10px 4px 0; border-bottom: 1px solid var(--border-base); vertical-align: top; }
+.au-ft { padding: 10px 12px 12px 16px; }
+.au-btns { display: flex; align-items: center; gap: 8px; }
+.au-hint { margin: 0 0 10px; font-size: 11.5px; color: var(--text-tertiary); }
+.au-hint.au-bad { color: var(--err); }
+.au-pl { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 11.5px; }
+.au-pb { height: 4px; margin-bottom: 8px; border-radius: 2px; background: var(--border-subtle); overflow: hidden; }
+.au-pb i { display: block; height: 100%; background: var(--accent); transition: width 240ms var(--ease-out); }
+
+/* ---------- 设置对话框 ---------- */
+.modal.settings { width: 500px; outline: none; }
+.set-body { overflow: auto; padding: 0 16px; }
+.set-group { margin-bottom: 12px; }
+.set-group h3 { margin: 4px 0 6px; font-size: 11px; font-weight: 600; color: var(--text-tertiary); }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
+.set-row > div:first-child { min-width: 0; }
+.set-row:last-child { border-bottom: 0; }
+.set-l { font-size: 12px; font-weight: 500; }
+.set-sub { font-size: 11px; color: var(--text-tertiary); }
+.set-seg { display: inline-flex; flex: none; gap: 2px; padding: 2px; background: var(--bg-subtle); border: 1px solid var(--border-base); border-radius: 7px; }
+.set-seg button { height: 22px; padding: 0 10px; border: 0; border-radius: 5px; background: transparent; font-size: 11.5px; white-space: nowrap; }
+.set-seg button[aria-checked="true"] { background: var(--bg-surface); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14); font-weight: 500; }
+.set-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.set-result { display: flex; align-items: center; gap: 6px; padding: 6px 0; font-size: 11.5px; border-bottom: 1px solid var(--border-subtle); }
+.set-result span:not(.ic) { flex: 1; min-width: 0; }
+.set-result.ok { color: var(--ok); }
+.set-result.info { color: var(--accent); }
+.set-result.err { color: var(--err); }

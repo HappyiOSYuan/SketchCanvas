@@ -2,10 +2,9 @@ import { findEntry } from '../../../../../spec-core/src/apidoc';
 import type { ApiDoc, ApiEntry } from '../../../../../spec-core/src/apidoc';
 import { isPendingApi } from '../../../../../spec-core/src/types';
 import type { ApiRef, Spec } from '../../../shared/api';
+import { isObj } from './guards';
 
 export interface ApiUsage { entry: ApiEntry; pages: string[] }
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** 接口文档里每个条目被哪些页面引用（按文档顺序；页面按 screens 顺序）。 */
 export function apiUsage(doc: ApiDoc | null, spec: Spec): ApiUsage[] {

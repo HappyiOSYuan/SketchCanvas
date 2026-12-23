@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../lib/i18n';
 import { computed } from 'vue';
 import { BaseEdge, EdgeLabelRenderer, Position, useVueFlow } from '@vue-flow/core';
 import type { EdgeData } from '../lib/graph';
@@ -97,7 +98,7 @@ function onLabel() {
       :style="{ ...labelColor, transform: `translate(-50%, -50%) translate(${geom.lx}px, ${geom.ly}px)`, zIndex: hot ? 5 : 1 }"
       @mouseenter="store.ui.hoverEdge = id" @mouseleave="store.ui.hoverEdge = null" @click="onLabel"
     >
-      {{ data.label }}<span v-if="data.inferred && hot"> · 返回上一页（推断）</span>
+      {{ data.label }}<span v-if="data.inferred && hot"> · {{ t('返回上一页（推断）') }}</span>
       <div v-if="data.bundle && hot" class="bundle-list">
         <button v-for="it in data.bundle.items" :key="it.linkIndex" class="b-item" @click.stop="openOne(it.linkIndex, it.from)">
           <span class="mono">{{ it.from }}</span><span>{{ it.trigger }}</span><span v-if="it.when" class="mono">{{ it.when }}</span>

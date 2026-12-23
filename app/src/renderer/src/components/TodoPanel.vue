@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../lib/i18n';
 import { computed, ref } from 'vue';
 import type { Finding } from '../../../shared/api';
 import { findingTitle, noteIdOfFinding, plainMessage } from '../lib/findings';
@@ -38,15 +39,15 @@ const listFor = (k: 'code' | 'accept') => (k === 'code' ? codeExtra.value : acce
 </script>
 
 <template>
-  <aside class="todo" :class="{ compact }" role="dialog" aria-label="设计门待办">
+  <aside class="todo" :class="{ compact }" role="dialog" :aria-label="t('设计门待办')">
     <div class="td-head">
-      <span>设计门待办 · {{ design.length }} 项</span>
-      <button class="btn sm" aria-label="关闭待办" @click="emit('close')"><Icon name="x" /></button>
+      <span>{{ t('设计门待办 · {n} 项', { n: design.length }) }}</span>
+      <button class="btn sm" :aria-label="t('关闭待办')" @click="emit('close')"><Icon name="x" /></button>
     </div>
     <div class="td-body">
-      <div v-if="!groups.length" class="td-ok"><Icon name="circle-check" />设计门没有待办，可以开工</div>
+      <div v-if="!groups.length" class="td-ok"><Icon name="circle-check" />{{ t('设计门没有待办，可以开工') }}</div>
       <div v-for="g in groups" :key="g.screen ?? '_module'" class="td-group">
-        <div class="td-gt"><span v-if="g.screen" class="mono">{{ g.screen }}</span><span v-else>模块 / 流程</span><span class="badge err">{{ g.items.length }}</span></div>
+        <div class="td-gt"><span v-if="g.screen" class="mono">{{ g.screen }}</span><span v-else>{{ t('模块 / 流程') }}</span><span class="badge err">{{ g.items.length }}</span></div>
         <button v-for="(f, i) in g.items" :key="i" class="td-item" :class="{ plain: !f.screen && !noteIdOfFinding(f) }" :title="findingTitle(f)" @click="go(f)">
           <Icon name="circle-alert" /><span>{{ shown(f) }}</span>
         </button>
@@ -55,10 +56,10 @@ const listFor = (k: 'code' | 'accept') => (k === 'code' ? codeExtra.value : acce
         <template v-for="k in ['code', 'accept'] as const" :key="k">
           <button class="td-sumrow" :aria-expanded="open === k" @click="open = open === k ? null : k">
             <Icon name="chevron-right" class="chev-r" :class="{ open: open === k }" />
-            <span>{{ k === 'code' ? `写代码前 ${codeExtra.length} 项（AI 会在停点 1 问你）` : `验收前 ${acceptExtra.length} 项（AI 会在验收前补）` }}</span>
+            <span>{{ k === 'code' ? t('写代码前 {n} 项（AI 会在停点 1 问你）', { n: codeExtra.length }) : t('验收前 {n} 项（AI 会在验收前补）', { n: acceptExtra.length }) }}</span>
           </button>
           <div v-if="open === k" class="td-readonly">
-            <div v-if="!listFor(k).length" class="none">没有</div>
+            <div v-if="!listFor(k).length" class="none">{{ t('没有') }}</div>
             <div v-for="(f, i) in listFor(k)" :key="i" class="ro" :title="findingTitle(f)"><span v-if="f.screen" class="mono">{{ f.screen }}</span>{{ shown(f) }}</div>
           </div>
         </template>

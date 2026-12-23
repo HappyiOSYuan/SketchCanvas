@@ -1,9 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
+import { parse } from 'yaml';
 import { expandHome } from '../../../spec-core/src/load';
 import type { CreateArgs, CreateResult } from '../shared/api';
 import { atomicWrite } from './atomic';
+import { t } from './i18n';
 
 /** 家目录下的路径写成 ~/…，spec.yaml 里更好读，也能跨机器。 */
 export function tildify(p: string): string {
@@ -13,7 +15,11 @@ export function tildify(p: string): string {
 
 /** 不加引号会被 YAML 读成数字 / 布尔 / null 的值（如模块名 1、true、null、0x1F、1e3） */
 const yamlNonString = (s: string) => /^[-+]?(\d|\.\d)/.test(s) || /^(true|false|yes|no|on|off|null|~|y|n)$/i.test(s);
-export const yamlStr = (s: string) => (/^[\w一-鿿./~-]+$/.test(s) && !yamlNonString(s) ? s : JSON.stringify(s));
+/** 不加引号写出去，按 YAML 1.2 和 1.1 都能原样读回来（「-」、.inf 这类读不回来） */
+const yamlPlain = (s: string) => {
+  try { return (['1.2', '1.1'] as const).every((version) => (parse(`k: ${s}`, { version }) as { k?: unknown }).k === s); } catch { return false; }
+};
+export const yamlStr = (s: string) => (/^[\w一-鿿./~-]+$/.test(s) && !yamlNonString(s) && yamlPlain(s) ? s : JSON.stringify(s));
 
 /** 检查 trunk 根目录：不存在 / 选成了 trunk 里的子目录（给出真正的根目录）/ 正常 */
 export function checkRepo(repo: string): { state: 'empty' | 'missing' | 'inside' | 'ok'; root?: string } {
@@ -52,20 +58,20 @@ export function buildSkeleton(args: { repo: string; name: string; prefix: string
 
 export function createPackage(args: CreateArgs): CreateResult {
   const name = args.name.trim();
-  if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) return { ok: false, message: '模块名不能为空，也不能含 / 或 \\' };
-  if (!/^[A-Za-z][A-Za-z0-9]*$/.test(args.prefix.trim())) return { ok: false, message: '类名前缀必填，只能含字母和数字、以字母开头（类名 = GF + 前缀 + 页面 id）' };
-  if (!relDirOk(args.dir)) return { ok: false, message: '默认代码目录必须是 trunk 下的相对路径，不能含 ..' };
+  if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) return { ok: false, message: t('模块名不能为空，也不能含 / 或 \\') };
+  if (!/^[A-Za-z][A-Za-z0-9]*$/.test(args.prefix.trim())) return { ok: false, message: t('类名前缀必填，只能含字母和数字、以字母开头（类名 = GF + 前缀 + 页面 id）') };
+  if (!relDirOk(args.dir)) return { ok: false, message: t('默认代码目录必须是 trunk 下的相对路径，不能含 ..') };
   const repo = resolve(expandHome(args.repo));
-  if (!existsSync(repo)) return { ok: false, message: `trunk 根目录不存在：${repo}` };
+  if (!existsSync(repo)) return { ok: false, message: t('trunk 根目录不存在：{path}', { path: repo }) };
   const up = enclosingTrunk(repo);
-  if (up) return { ok: false, message: `选的是 trunk 里面的子目录；trunk 根目录应是 ${tildify(up)}（有 ModuleDocs 的那一层）` };
+  if (up) return { ok: false, message: t('选的是 trunk 里面的子目录；trunk 根目录应是 {path}（有 ModuleDocs 的那一层）', { path: tildify(up) }) };
   const dir = join(repo, 'ModuleDocs', 'Specs', name);
-  if (existsSync(dir) && readdirSync(dir).length > 0) return { ok: false, message: `${dir} 已存在且不是空目录` };
+  if (existsSync(dir) && readdirSync(dir).length > 0) return { ok: false, message: t('{path} 已存在且不是空目录', { path: dir }) };
   try {
     mkdirSync(join(dir, 'drafts'), { recursive: true });
     atomicWrite(join(dir, 'spec.yaml'), buildSkeleton({ repo, name, prefix: args.prefix.trim(), dir: args.dir.trim() }));
   } catch (e) {
-    return { ok: false, message: `创建失败：${(e as Error).message}` };
+    return { ok: false, message: t('创建失败：{reason}', { reason: (e as Error).message }) };
   }
   return { ok: true, dir };
 }
@@ -85,7 +91,7 @@ export function createPackageWithInbox(args: CreateArgs, pngs: Uint8Array[], thu
     mkdirSync(inbox, { recursive: true });
     pngs.forEach((png, i) => writeFileSync(join(inbox, `${String(i + 1).padStart(2, '0')}.png`), png));
   } catch (e) {
-    return { ok: false, message: `页面图写不进 ${r.dir}：${(e as Error).message}` };
+    return { ok: false, message: t('页面图写不进 {path}：{reason}', { path: r.dir, reason: (e as Error).message }) };
   }
   try {
     const t = pngs.length && thumb ? thumb(pngs[0]) : null;

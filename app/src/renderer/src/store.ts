@@ -3,9 +3,10 @@ import { parse } from 'yaml';
 import { newScreen } from '../../../../spec-core/src/defaults';
 import type { SpecPatch } from '../../main/saveSpec';
 import type { MenuAction } from '../../shared/api';
-import { saveSpec } from '../../main/saveSpec';
-import type { ApiDoc, ApiDocChange, ApiRef, CanvasFile, Finding, GateChecks, Link, PackageData, ParseErrorInfo, Screen, Spec, TestsResult } from '../../shared/api';
+import { saveSpecWithData } from '../../main/saveSpec';
+import type { ApiDoc, ApiDocChange, CanvasFile, Finding, GateChecks, Link, PackageData, ParseErrorInfo, Screen, Spec, TestsResult } from '../../shared/api';
 import { decideExternal } from './lib/externalChange';
+import { t } from './lib/i18n';
 import { noteIdOfFinding, parseS04, whenFor } from './lib/findings';
 import { addNotesPatches, entriesFromImage, notesOf, renameNoteMarkPatches, unrecognizedAttachments } from './lib/notes';
 import type { Note } from './lib/notes';
@@ -141,18 +142,20 @@ export const screenIds = computed(() => screens.value.map((s) => s.id));
 export const links = computed<Link[]>(() => (Array.isArray(store.spec.links) ? store.spec.links : []));
 export const readiness = computed(() => (store.checks ? summarizeReadiness(store.checks, screenIds.value) : null));
 
+const asSpec = (js: unknown) => (typeof js === 'object' && js !== null ? js : {}) as Spec;
+
 function parseSpec(text: string): Spec {
   try {
-    const js = parse(text) as unknown;
-    return (typeof js === 'object' && js !== null ? js : {}) as Spec;
+    return asSpec(parse(text));
   } catch {
     return store.spec;
   }
 }
 
-function applyText(text: string) {
+/** data = saveSpec 写回时已经解析好的对象（有就不再解析一遍） */
+function applyText(text: string, data?: unknown) {
   store.specText = text;
-  store.spec = parseSpec(text);
+  store.spec = data === undefined ? parseSpec(text) : asSpec(data);
   store.rev++;
 }
 
@@ -186,7 +189,7 @@ export async function openDir(dir: string): Promise<boolean> {
   }
   if (r.error.line === undefined && r.error.context.length === 0) {
     // 没有 spec.yaml：留在启动页提示，不进错误页
-    store.openError = `${r.error.dir}：${r.error.reason}`;
+    store.openError = t('{a}：{b}', { a: r.error.dir, b: r.error.reason });
     return false;
   }
   store.pkg = null;
@@ -231,7 +234,7 @@ const baseName = (p: string) => p.split('/').filter(Boolean).pop() ?? p;
 
 /** 「更换 / 选择接口文档」：选文件 → 先对比 → 没变化直接换，有变化弹确认窗。 */
 export async function chooseApiDoc(): Promise<void> {
-  const p = await window.sa.chooseFile('选择接口文档（.md）', ['md', 'markdown', 'txt']);
+  const p = await window.sa.chooseFile(t('选择接口文档（.md）'), ['md', 'markdown', 'txt']);
   if (!p) return;
   const home = await window.sa.homeDir();
   await proposeApiDoc(tildePath(p, home), 'replace');
@@ -243,11 +246,11 @@ export async function proposeApiDoc(newSource: string, mode: 'replace' | 'confir
   if (!pkg) return;
   const repo = store.spec.module?.repo ?? '';
   const d = await window.sa.apiDocDiff(pkg.dir, repo, store.specText, newSource);
-  if (d.state === 'missing') { flash(`这个文件读不到：${baseName(newSource)}`); return; }
+  if (d.state === 'missing') { flash(t('这个文件读不到：{name}', { name: baseName(newSource) })); return; }
   const oldSource = d.oldSource ?? '';
   if (mode === 'replace' && (d.baseline === 'none' || !d.changes.length)) {
     await applyApiDoc('replace', newSource);
-    flash(`已换成 ${baseName(newSource)}，没有影响本包的接口变化`);
+    flash(t('已换成 {name}，没有影响本包的接口变化', { name: baseName(newSource) }));
     return;
   }
   store.ui.apiDocDiff = { mode, newSource, oldSource, baseline: d.baseline, changes: d.changes };
@@ -257,7 +260,7 @@ export async function proposeApiDoc(newSource: string, mode: 'replace' | 'confir
 export async function applyApiDoc(mode: 'replace' | 'confirm', newSource: string): Promise<void> {
   const pkg = store.pkg;
   if (!pkg) return;
-  if (mode === 'replace') editPath('换接口文档', API_DOC_PATH, newSource);
+  if (mode === 'replace') editPath(t('换接口文档'), API_DOC_PATH, newSource);
   await loadApiDoc();
   await window.sa.apiDocAccept(pkg.dir, store.spec.module?.repo ?? '', newSource);
   await recheck();
@@ -285,15 +288,16 @@ export interface CommitOpts { coalesce?: string; files?: FileMove[]; positions?:
 export function commit(label: string, patches: SpecPatch[], opts: CommitOpts = {}): boolean {
   if (!patches.length && !opts.positions && !opts.files) return false;
   const before = snap();
-  let text = store.specText;
+  let next: ReturnType<typeof saveSpecWithData>;
+  // 写出的文本解析不了、或和预期不一致时 saveSpec 会抛错：不改内存、不进历史
   try {
-    text = saveSpec(text, patches);
+    next = saveSpecWithData(store.specText, patches);
   } catch (e) {
-    flash(`这处修改写不进 spec：${(e as Error).message}`);
+    flash(t('这处修改写不进 spec：{reason}', { reason: (e as Error).message }));
     return false;
   }
   if (opts.positions) store.positions = { ...store.positions, ...opts.positions };
-  if (text !== store.specText) applyText(text);
+  if (next.text !== store.specText) applyText(next.text, next.data);
   else if (!opts.positions && !opts.files) return false;
   history.push({ label, before, after: snap(), key: opts.coalesce, files: opts.files, t: Date.now() });
   syncHistoryCounts();
@@ -358,7 +362,7 @@ export async function undo(): Promise<boolean> {
   if (!e) return false;
   await moveFiles(e.files, true);
   restore(e.before);
-  flash(`已撤销：${e.label}`);
+  flash(t('已撤销：{label}', { label: e.label }));
   return true;
 }
 
@@ -368,7 +372,7 @@ export async function redo(): Promise<boolean> {
   if (!e) return false;
   await moveFiles(e.files, false);
   restore(e.after);
-  flash(`已重做：${e.label}`);
+  flash(t('已重做：{label}', { label: e.label }));
   return true;
 }
 
@@ -377,7 +381,7 @@ export function markMoved(id: string, x: number, y: number, coalesce?: string) {
   if (p && p.x === x && p.y === y) return;
   const before = snap();
   store.positions[id] = { x, y };
-  history.push({ label: `移动 ${id}`, before, after: snap(), key: coalesce, t: Date.now() });
+  history.push({ label: t('移动 {id}', { id }), before, after: snap(), key: coalesce, t: Date.now() });
   syncHistoryCounts();
   store.dirty = true;
 }
@@ -405,7 +409,7 @@ export async function save(): Promise<boolean> {
       return true;
     }
     store.diskText = prevDisk;
-    store.saveError = `无法写入 ${pkg.dir}${r.code ? `（${r.code}）` : ''}：${r.message}`;
+    store.saveError = t('无法写入 {path}：{reason}', { path: r.code ? t('{a}（{b}）', { a: pkg.dir, b: r.code }) : pkg.dir, reason: r.message });
     return false;
   } finally {
     store.saving = false;
@@ -416,14 +420,14 @@ export async function save(): Promise<boolean> {
 export async function saveCopyAs(): Promise<boolean> {
   const pkg = store.pkg;
   if (!pkg) return false;
-  const dest = await window.sa.chooseDirectory('选择另存副本的文件夹（建议新建一个空文件夹）');
+  const dest = await window.sa.chooseDirectory(t('选择另存副本的文件夹（建议新建一个空文件夹）'));
   if (!dest) return false;
   const canvas = plainCanvas();
   const r = await window.sa.saveCopy(pkg.dir, dest, canvas, store.specText);
-  if (!r.ok) { flash(`另存副本失败：${r.message}`); return false; }
+  if (!r.ok) { flash(t('另存副本失败：{reason}', { reason: r.message })); return false; }
   store.dirty = false;
   await openDir(r.dir);
-  flash(`已另存副本，现在编辑的是 ${r.dir}`);
+  flash(t('已另存副本，现在编辑的是 {path}', { path: r.dir }));
   return true;
 }
 
@@ -435,7 +439,7 @@ export async function recheck() {
   if (r) {
     store.checks = r.checks;
     store.draftMissing = r.draftMissing;
-    flash('已重新检查');
+    flash(t('已重新检查'));
   }
 }
 
@@ -446,7 +450,7 @@ export function flash(msg: string) {
   toastTimer = setTimeout(() => { store.toast = null; }, 2600);
 }
 
-export const windowTitle = computed(() => (store.pkg ? `${store.pkg.spec.module?.name ?? '需求包'} — Sketch Canvas` : 'Sketch Canvas'));
+export const windowTitle = computed(() => (store.pkg ? `${store.pkg.spec.module?.name ?? t('需求包')} — Sketch Canvas` : 'Sketch Canvas'));
 
 // ---------- spec.yaml 被外部修改 ----------
 
@@ -454,7 +458,7 @@ export const windowTitle = computed(() => (store.pkg ? `${store.pkg.spec.module?
 export async function onSpecChanged(disk: string | null) {
   if (store.view === 'error' && store.error && disk !== null) {
     // 解析错误页：外面改好保存后自动重新载入
-    if (await openDir(store.error.dir)) flash('spec.yaml 已改好，重新载入了');
+    if (await openDir(store.error.dir)) flash(t('spec.yaml 已改好，重新载入了'));
     return;
   }
   if (store.view !== 'canvas' || !store.pkg) return;
@@ -463,7 +467,7 @@ export async function onSpecChanged(disk: string | null) {
     if (disk !== null && disk === store.specText) store.diskText = disk;
     return;
   }
-  if (act === 'reload') { await reloadFromDisk(); flash('spec.yaml 被外部修改，已重新载入'); return; }
+  if (act === 'reload') { await reloadFromDisk(); flash(t('spec.yaml 被外部修改，已重新载入')); return; }
   store.conflict = { text: disk ?? '' };
 }
 
@@ -524,14 +528,14 @@ let kickoffTimer: ReturnType<typeof setTimeout> | undefined;
 export async function copyKickoff(): Promise<boolean> {
   const pkg = store.pkg;
   if (!pkg) return false;
-  if (designErrorCount.value > 0) { flash(`设计门还差 ${designErrorCount.value} 项，清零后才能复制开工指令`); return false; }
-  if (store.dirty && !(await save())) { flash('保存失败，没有复制开工指令（保存修好后再试）'); return false; }
+  if (designErrorCount.value > 0) { flash(t('设计门还差 {n} 项，清零后才能复制开工指令', { n: designErrorCount.value })); return false; }
+  if (store.dirty && !(await save())) { flash(t('保存失败，没有复制开工指令（保存修好后再试）')); return false; }
   const info = await kickoffInfo();
-  if (!info || !(await window.sa.writeClipboard(info.text))) { flash('写剪贴板失败，没有复制'); return false; }
+  if (!info || !(await window.sa.writeClipboard(info.text))) { flash(t('写剪贴板失败，没有复制')); return false; }
   store.ui.kickoffCopied = true;
   clearTimeout(kickoffTimer);
   kickoffTimer = setTimeout(() => { store.ui.kickoffCopied = false; }, 2000);
-  flash('已复制开工指令：直接粘贴到 trunk 的 AI 会话');
+  flash(t('已复制开工指令：直接粘贴到 trunk 的 AI 会话'));
   return true;
 }
 
@@ -548,12 +552,12 @@ export async function createPageFromImage(png: Uint8Array, at: Pt): Promise<stri
   const id = uniqueId(screenIds.value, 'Page');
   const rel = draftRelOf(id);
   if (!(await window.sa.writeDraft(pkg.dir, rel, png))) {
-    flash('草稿图写不进 drafts/，没有新建页面');
+    flash(t('草稿图写不进 drafts/，没有新建页面'));
     return null;
   }
   const s = newScreen({ id, kind: 'swiftui', draft: rel });
   delete (s as { title?: string }).title; // 导航标题缺省 = 模块名
-  const ok = commit(`新建页面 ${id}`, addScreenPatches(store.spec, s), { positions: { [id]: { x: Math.round(at.x), y: Math.round(at.y) } } });
+  const ok = commit(t('新建页面 {id}', { id }), addScreenPatches(store.spec, s), { positions: { [id]: { x: Math.round(at.x), y: Math.round(at.y) } } });
   if (!ok) return null;
   store.kindDefault = [...store.kindDefault, id];
   store.draftMissing = store.draftMissing.filter((x) => x !== id);
@@ -569,7 +573,7 @@ export async function createPageFromImage(png: Uint8Array, at: Pt): Promise<stri
 export function createBlankPage(at: Pt): string | null {
   if (!store.pkg) return null;
   const id = uniqueId(screenIds.value, 'Page');
-  const ok = commit(`新建页面 ${id}`, addScreenPatches(store.spec, blankScreen(id)), { positions: { [id]: { x: Math.round(at.x), y: Math.round(at.y) } } });
+  const ok = commit(t('新建页面 {id}', { id }), addScreenPatches(store.spec, blankScreen(id)), { positions: { [id]: { x: Math.round(at.x), y: Math.round(at.y) } } });
   if (!ok) return null;
   store.kindDefault = [...store.kindDefault, id];
   store.ui.selectedNode = id;
@@ -582,7 +586,7 @@ export function createBlankPage(at: Pt): string | null {
 /** 「本页无草稿图」开关：开 = draft: none（note 必填由设计门检查）；关 = 去掉 draft 字段，回到缺图状态。 */
 export function setDraftNone(id: string, on: boolean): boolean {
   const patches = on ? screenSet(store.spec, id, ['draft'], 'none') : screenDel(store.spec, id, ['draft']);
-  return commit(on ? `${id} 标记无草稿图` : `${id} 取消无草稿图`, patches);
+  return commit(on ? t('{id} 标记无草稿图', { id }) : t('{id} 取消无草稿图', { id }), patches);
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -611,7 +615,7 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
   const parts = order.map((i) => input.parts[i]);
   const remap = new Map(order.map((oldIdx, newIdx) => [oldIdx, newIdx]));
   const pageIdx = parts.flatMap((p, i) => (p.kind === 'page' ? [i] : []));
-  if (!pageIdx.length) { flash('没有页面框，没有新建'); return null; }
+  if (!pageIdx.length) { flash(t('没有页面框，没有新建')); return null; }
 
   const stamp = timeStamp();
   const used = [...screenIds.value];
@@ -635,7 +639,7 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
   const overviewRel = input.overview ? `drafts/overview/${stamp}.png` : null;
   if (overviewRel && input.overview) writes.push({ rel: overviewRel, png: input.overview });
   for (const w of writes) {
-    if (!(await window.sa.writeDraft(pkg.dir, w.rel, w.png))) { flash(`图片写不进 ${w.rel}，没有新建页面`); return null; }
+    if (!(await window.sa.writeDraft(pkg.dir, w.rel, w.png))) { flash(t('图片写不进 {path}，没有新建页面', { path: w.rel })); return null; }
   }
 
   // 说明图识别成文字条目（识别是异步的：先识别完再 commit）；没挂页面的也进 module.notes，由检查（S21）提醒
@@ -668,7 +672,6 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
   const rowTop = rowH.map((_, r) => rowH.slice(0, r).reduce((a, h) => a + h + GAP_Y, 0));
   const totalH = rowH.reduce((a, h) => a + h, 0) + (rowH.length - 1) * GAP_Y;
   const nCols = colRank.size;
-  const nRows = rowRank.size;
   const anchor = existing.length
     ? { x: Math.max(...existing.map((p) => p.x)) + PAGE_W + GAP_X, y: Math.min(...existing.map((p) => p.y)) }
     : { x: input.center.x - (nCols * PAGE_W + (nCols - 1) * GAP_X) / 2, y: input.center.y - totalH / 2 };
@@ -705,7 +708,7 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
   }
   if (overviewRel) patches.push(...addOverviewPatches(store.spec, overviewRel));
   patches.push(...addNotesPatches(store.spec, noteEntries));
-  if (!commit(`拆图新建 ${newIds.length} 个页面`, patches, { positions })) return null;
+  if (!commit(t('拆图新建 {n} 个页面', { n: newIds.length }), patches, { positions })) return null;
 
   store.kindDefault = [...store.kindDefault, ...newIds];
   store.draftMissing = store.draftMissing.filter((x) => !newIds.includes(x));
@@ -715,8 +718,8 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
   store.ui.popover = null;
   for (const id of newIds) void autoTitle(id, draftRelOf(id));
   const loose = noteParts.filter((x) => !x.pid).length;
-  if (loose) flash(`有 ${loose} 段说明还没挂页面，在「说明」里指定`);
-  else if (ocrFailed && noteParts.length) flash('说明图没能识别成文字，在「说明」里补上文字');
+  if (loose) flash(t('有 {n} 段说明还没挂页面，在「说明」里指定', { n: loose }));
+  else if (ocrFailed && noteParts.length) flash(t('说明图没能识别成文字，在「说明」里补上文字'));
   return newIds;
 }
 
@@ -729,12 +732,12 @@ export async function addAttachment(id: string, png: Uint8Array): Promise<boolea
   let n = 1;
   while (taken.has(`drafts/notes/${stamp}-${n}.png`)) n++;
   const rel = `drafts/notes/${stamp}-${n}.png`;
-  if (!(await window.sa.writeDraft(pkg.dir, rel, png))) { flash('附图写不进 drafts/'); return false; }
-  return commit(`${id} 添加附图`, addAttachmentPatches(store.spec, id, rel));
+  if (!(await window.sa.writeDraft(pkg.dir, rel, png))) { flash(t('附图写不进 drafts/')); return false; }
+  return commit(t('{id} 添加附图', { id }), addAttachmentPatches(store.spec, id, rel));
 }
 /** 去掉第 ai 张附图：只改 spec，文件留在 drafts/ 里。 */
 export function removeAttachment(id: string, ai: number) {
-  commit(`${id} 去掉附图`, removeAttachmentPatches(store.spec, id, ai));
+  commit(t('{id} 去掉附图', { id }), removeAttachmentPatches(store.spec, id, ai));
 }
 
 // ---------- 说明条目（module.notes） ----------
@@ -758,8 +761,8 @@ export async function recognizeAttachments(): Promise<number> {
     for (const e of entriesFromImage(t.rel, lines, t.screens, taken)) { taken.push(e.id); entries.push(e); }
   }
   if (store.pkg?.dir !== pkg.dir) return 0;
-  if (!commit(`识别 ${todo.length} 张附图成说明条目`, addNotesPatches(store.spec, entries))) return 0;
-  flash(failed ? `识别了 ${todo.length - failed} 张；${failed} 张没识别出文字，在「说明」里补` : `已识别 ${entries.length} 条说明，核对一下文字`);
+  if (!commit(t('识别 {n} 张附图成说明条目', { n: todo.length }), addNotesPatches(store.spec, entries))) return 0;
+  flash(failed ? t('识别了 {ok} 张；{failed} 张没识别出文字，在「说明」里补', { ok: todo.length - failed, failed }) : t('已识别 {n} 条说明，核对一下文字', { n: entries.length }));
   return entries.length;
 }
 
@@ -769,28 +772,28 @@ export function editNoteText(i: number, text: string) {
   if (!n) return;
   const patches = setPath(store.spec, notePath(i, 'text'), text);
   if (n.ocr !== undefined && text !== n.text) patches.push(...delPath(store.spec, notePath(i, 'ocr')));
-  commit(`说明 ${n.id} 文字`, patches, { coalesce: `note:${i}:text` });
+  commit(t('说明 {id} 文字', { id: n.id }), patches, { coalesce: `note:${i}:text` });
 }
 /** 「确认无误」：识别的文字核对过了，去掉 ocr */
 export function confirmNote(i: number) {
   const n = noteAt(i);
-  if (n) commit(`确认说明 ${n.id}`, delPath(store.spec, notePath(i, 'ocr')));
+  if (n) commit(t('确认说明 {id}', { id: n.id }), delPath(store.spec, notePath(i, 'ocr')));
 }
 /** 改条目编号（模块内唯一；字段上标记它的 note 一起改）。返回错误说明，成功 null。 */
 export function renameNote(i: number, raw: string): string | null {
   const n = noteAt(i);
-  if (!n) return '条目不存在';
+  if (!n) return t('条目不存在');
   const id = raw.trim();
   if (id === n.id) return null;
-  if (!id) return '编号不能为空';
-  if (notesOf(store.spec).some((x, k) => k !== i && x.id === id)) return `已经有编号 ${id} 的说明`;
-  const ok = commit(`说明 ${n.id} 改编号为 ${id}`, [...setPath(store.spec, notePath(i, 'id'), id), ...renameNoteMarkPatches(store.spec, n.id, id)]);
-  return ok ? null : '没能写入 spec';
+  if (!id) return t('编号不能为空');
+  if (notesOf(store.spec).some((x, k) => k !== i && x.id === id)) return t('已经有编号 {id} 的说明', { id });
+  const ok = commit(t('说明 {id} 改编号为 {next}', { id: n.id, next: id }), [...setPath(store.spec, notePath(i, 'id'), id), ...renameNoteMarkPatches(store.spec, n.id, id)]);
+  return ok ? null : t('没能写入 spec');
 }
 export function setNoteScreens(i: number, ids: string[]) {
   const n = noteAt(i);
   if (!n) return;
-  commit(`说明 ${n.id} 归属页面`, ids.length ? setPath(store.spec, notePath(i, 'screens'), ids) : delPath(store.spec, notePath(i, 'screens')));
+  commit(t('说明 {id} 归属页面', { id: n.id }), ids.length ? setPath(store.spec, notePath(i, 'screens'), ids) : delPath(store.spec, notePath(i, 'screens')));
 }
 export function toggleNoteScreen(i: number, sid: string) {
   const n = noteAt(i);
@@ -801,13 +804,13 @@ export function toggleNoteScreen(i: number, sid: string) {
 export function setNoteScope(i: number, on: boolean) {
   const n = noteAt(i);
   if (!n) return;
-  commit(`说明 ${n.id} ${on ? '适用整个模块' : '不再适用整个模块'}`, on ? setPath(store.spec, notePath(i, 'scope'), 'module') : delPath(store.spec, notePath(i, 'scope')));
+  commit(on ? t('说明 {id} 适用整个模块', { id: n.id }) : t('说明 {id} 不再适用整个模块', { id: n.id }), on ? setPath(store.spec, notePath(i, 'scope'), 'module') : delPath(store.spec, notePath(i, 'scope')));
 }
 /** 「本期不做 / 只是背景」：skip 为 null = 取消；原因逐字输入合并成一步 */
 export function setNoteSkip(i: number, skip: { kind: 'out_of_scope' | 'background'; reason: string } | null) {
   const n = noteAt(i);
   if (!n) return;
-  commit(`说明 ${n.id} ${skip ? '标记不做' : '取消不做'}`, skip ? setPath(store.spec, notePath(i, 'skip'), skip) : delPath(store.spec, notePath(i, 'skip')), { coalesce: `note:${i}:skip` });
+  commit(skip ? t('说明 {id} 标记不做', { id: n.id }) : t('说明 {id} 取消不做', { id: n.id }), skip ? setPath(store.spec, notePath(i, 'skip'), skip) : delPath(store.spec, notePath(i, 'skip')), { coalesce: `note:${i}:skip` });
 }
 /** 说明里提到、包里没有的页面编号：新建一页「工程里已有」（要改），code 写成这个编号；放在画布最右边。返回页面 id。 */
 export function createExistingPageForCode(code: string): string | null {
@@ -817,7 +820,7 @@ export function createExistingPageForCode(code: string): string | null {
   const ex = screenIds.value.flatMap((x) => (store.positions[x] ? [store.positions[x]] : []));
   const at = ex.length ? { x: Math.max(...ex.map((p) => p.x)) + PAGE_W + 160, y: Math.min(...ex.map((p) => p.y)) } : { x: 0, y: 0 };
   const s = { ...blankScreen(id), code, existing: { file: '', class: '', change: 'modify' as const } };
-  const ok = commit(`新建已有页面 ${id}`, addScreenPatches(store.spec, s as Screen), { positions: { [id]: { x: Math.round(at.x), y: Math.round(at.y) } } });
+  const ok = commit(t('新建已有页面 {id}', { id }), addScreenPatches(store.spec, s as Screen), { positions: { [id]: { x: Math.round(at.x), y: Math.round(at.y) } } });
   return ok ? id : null;
 }
 
@@ -841,7 +844,7 @@ export function autoTitle(id: string, rel: string): Promise<unknown> {
     exists: () => !!screenById(id) && store.pkg?.dir === dir,
     getTitle: () => screenById(id)?.title,
     write: (title) => {
-      if (commit('识别导航标题', screenSet(store.spec, id, ['title'], title))) store.ocr[id] = { title };
+      if (commit(t('识别导航标题'), screenSet(store.spec, id, ['title'], title))) store.ocr[id] = { title };
     },
     suggest: (title) => { store.ocr[id] = { suggest: title }; },
   });
@@ -853,8 +856,8 @@ export async function replaceDraft(id: string, png: Uint8Array): Promise<boolean
   if (!pkg || !s) return false;
   const current = typeof s.draft === 'string' && s.draft !== 'none' && s.draft !== '' ? s.draft : '';
   const rel = current.startsWith('drafts/') ? current : draftRelOf(id);
-  if (!(await window.sa.writeDraft(pkg.dir, rel, png))) { flash('草稿图写不进 drafts/'); return false; }
-  if (rel !== s.draft) commit(`${id} 换草稿图`, screenSet(store.spec, id, ['draft'], rel));
+  if (!(await window.sa.writeDraft(pkg.dir, rel, png))) { flash(t('草稿图写不进 drafts/')); return false; }
+  if (rel !== s.draft) commit(t('{id} 换草稿图', { id }), screenSet(store.spec, id, ['draft'], rel));
   store.draftMissing = store.draftMissing.filter((x) => x !== id);
   store.rev++;
   store.dirty = true;
@@ -868,11 +871,11 @@ export const draftBust = reactive({ value: 0 });
 export async function renameScreen(oldId: string, rawNext: string): Promise<string | null> {
   const next = rawNext.trim();
   if (next === oldId) return null;
-  if (!ID_RE.test(next)) return 'id 只能含字母、数字、下划线，且以字母开头（类名 = GF + 前缀 + id）';
-  if (screenIds.value.includes(next)) return `已经有叫 ${next} 的页面`;
+  if (!ID_RE.test(next)) return t('id 只能含字母、数字、下划线，且以字母开头（类名 = GF + 前缀 + id）');
+  if (screenIds.value.includes(next)) return t('已经有叫 {id} 的页面', { id: next });
   const pkg = store.pkg;
   const s = screenById(oldId);
-  if (!pkg || !s) return '页面不存在';
+  if (!pkg || !s) return t('页面不存在');
   let draft: { from: string; to: string } | undefined;
   const files: FileMove[] = [];
   if (s.draft === draftRelOf(oldId)) {
@@ -886,8 +889,11 @@ export async function renameScreen(oldId: string, rawNext: string): Promise<stri
     }
   }
   const pos = store.positions[oldId];
-  const ok = commit(`${oldId} 改名为 ${next}`, renameScreenPatches(store.spec, oldId, next, draft), { files: files.length ? files : undefined });
-  if (!ok) return '没能写入 spec';
+  const ok = commit(t('{id} 改名为 {next}', { id: oldId, next }), renameScreenPatches(store.spec, oldId, next, draft), { files: files.length ? files : undefined });
+  if (!ok) {
+    await moveFiles(files, true); // 写不进去：刚改名的草稿图改回来
+    return t('没能写入 spec');
+  }
   if (pos) {
     const p = { ...store.positions };
     p[next] = pos;
@@ -910,7 +916,7 @@ export function deleteScreen(id: string, force = false) {
     const p = { ...store.positions };
     const before = snap();
     for (const g of group) delete p[g];
-    commit(`删除页面 ${id}`, removeScreenPatches(store.spec, id), { positions: undefined });
+    if (!commit(t('删除页面 {id}', { id }), removeScreenPatches(store.spec, id))) return;
     store.positions = p;
     const last = history.undoStack[history.undoStack.length - 1];
     if (last) { last.before = before; last.after = snap(); }
@@ -921,11 +927,11 @@ export function deleteScreen(id: string, force = false) {
   };
   if (!force && (info.links || info.entries || info.variants)) {
     const lines = [
-      ...(info.variants ? [`它的 ${info.variants} 种展示（${variantIdsOf(store.spec, id).join('、')}）也会一起删除。`] : []),
-      ...(info.links || info.entries ? [`会一起删掉 ${info.links} 条连线${info.entries ? `和 ${info.entries} 个入口` : ''}。`] : []),
-      '草稿图文件不会删，只从 spec 里移除；⌘Z 可以撤销。',
+      ...(info.variants ? [t('它的 {n} 种展示（{ids}）也会一起删除。', { n: info.variants, ids: variantIdsOf(store.spec, id).join(t('、')) })] : []),
+      ...(info.links || info.entries ? [info.entries ? t('会一起删掉 {links} 条连线和 {entries} 个入口。', { links: info.links, entries: info.entries }) : t('会一起删掉 {n} 条连线。', { n: info.links })] : []),
+      t('草稿图文件不会删，只从 spec 里移除；⌘Z 可以撤销。'),
     ];
-    store.ui.confirm = { title: `删除页面 ${id}？`, lines, okText: '删除', danger: true, run };
+    store.ui.confirm = { title: t('删除页面 {id}？', { id }), lines, okText: t('删除'), danger: true, run };
     return;
   }
   run();
@@ -934,7 +940,7 @@ export function deleteScreen(id: string, force = false) {
 export function confirmAllDefaults(id: string) {
   const patches = confirmAllPatches(store.spec, id);
   if (store.kindDefault.includes(id)) store.kindDefault = store.kindDefault.filter((x) => x !== id);
-  if (patches.length) commit(`${id} 确认默认值`, patches);
+  if (patches.length) commit(t('{id} 确认默认值', { id }), patches);
 }
 
 export function confirmKind(id: string) {
@@ -949,13 +955,13 @@ export function setSource(id: string, source: 'new' | 'existing' | 'variant') {
   if (cur === source) return;
   if (source === 'variant') {
     const n = variantIdsOf(store.spec, id).length;
-    if (n) { flash(`${id} 自己已有 ${n} 种展示，不能再当别的页面的展示`); return; }
-    commit(`${id} 来源：某页的另一种展示`, setVariantPatches(store.spec, id, ''));
+    if (n) { flash(t('{id} 自己已有 {n} 种展示，不能再当别的页面的展示', { id, n })); return; }
+    commit(t('{id} 来源：某页的另一种展示', { id }), setVariantPatches(store.spec, id, ''));
     return;
   }
   const patches = [...(cur === 'variant' ? clearVariantPatches(store.spec, id) : []), ...(cur === 'existing' ? screenDel(store.spec, id, ['existing']) : [])];
   if (source === 'existing') patches.push(...screenSet(store.spec, id, ['existing'], { file: '', class: '', change: 'none' }));
-  commit(`${id} 来源：${source === 'existing' ? '工程里已有' : '新建'}`, patches);
+  commit(source === 'existing' ? t('{id} 来源：工程里已有', { id }) : t('{id} 来源：新建', { id }), patches);
 }
 /**
  * 设为 main 的另一种展示（展示页的画布名还是 PageN 时，自动改成 <main>V2、V3…；forceRename = 无论叫什么都改，撞名捷径用）。
@@ -965,8 +971,8 @@ export async function setVariantOf(id: string, main: string, opts: { forceRename
   const s = screenById(id);
   const m = screenById(main);
   if (!s || !m || main === id || isVariant(m)) return id;
-  if (variantIdsOf(store.spec, id).length) { flash(`${id} 自己已有展示，不能再当别的页面的展示`); return id; }
-  commit(`${id} 设为 ${main} 的另一种展示`, setVariantPatches(store.spec, id, main));
+  if (variantIdsOf(store.spec, id).length) { flash(t('{id} 自己已有展示，不能再当别的页面的展示', { id })); return id; }
+  commit(t('{id} 设为 {main} 的另一种展示', { id, main }), setVariantPatches(store.spec, id, main));
   let now = id;
   if (opts.forceRename || isPlaceholderId(id)) {
     const next = variantIdFor(main, screenIds.value.filter((x) => x !== id));
@@ -979,12 +985,12 @@ export async function setVariantOf(id: string, main: string, opts: { forceRename
 export function changeVariantMain(id: string, main: string) {
   const m = screenById(main);
   if (!screenById(id) || !m || main === id || isVariant(m)) return;
-  commit(`${id} 主页面改为 ${main}`, screenSet(store.spec, id, ['variant_of'], main));
+  commit(t('{id} 主页面改为 {main}', { id, main }), screenSet(store.spec, id, ['variant_of'], main));
 }
 /** 选好已有页面的文件和类（change 沿用原值，缺省只跳转）。 */
 export function setExistingPick(id: string, file: string, cls: string) {
   const change = screenById(id)?.existing?.change === 'modify' ? 'modify' : 'none';
-  commit(`${id} 选择已有页面`, screenSet(store.spec, id, ['existing'], { file, class: cls, change }));
+  commit(t('{id} 选择已有页面', { id }), screenSet(store.spec, id, ['existing'], { file, class: cls, change }));
   // 页面名还是占位名：紧接着用同一个改名流程（renameScreen）改成类名推出的名字
   if (isPlaceholderId(id)) {
     const next = pageIdFromClass(cls, screenIds.value.filter((x) => x !== id));
@@ -992,35 +998,35 @@ export function setExistingPick(id: string, file: string, cls: string) {
   }
 }
 export function setExistingChange(id: string, change: 'none' | 'modify') {
-  editField(id, ['existing', 'change'], change, change === 'modify' ? '要改已有页面' : '只跳转已有页面');
+  editField(id, ['existing', 'change'], change, change === 'modify' ? t('要改已有页面') : t('只跳转已有页面'));
 }
 
 export function setKind(id: string, kind: string) {
   store.kindDefault = store.kindDefault.filter((x) => x !== id);
-  commit(`${id} 类型`, screenSet(store.spec, id, ['kind'], kind));
+  commit(t('{id} 类型', { id }), screenSet(store.spec, id, ['kind'], kind));
 }
 
 // ---------- 页面字段（子路径相对该页） ----------
 
 /** 改某页的一个字段；同一字段的连续输入合并成一步历史。 */
-export function editField(id: string, sub: YamlPath, value: unknown, label = '修改') {
+export function editField(id: string, sub: YamlPath, value: unknown, label = t('修改')) {
   commit(`${id} ${label}`, screenSet(store.spec, id, sub, value), { coalesce: `f:${id}:${sub.join('.')}` });
 }
 /** 接受「图中识别为 X」的提示：把 title 换成识别结果（单独一步历史）。 */
 export function acceptOcrSuggest(id: string) {
-  const t = store.ocr[id]?.suggest;
-  if (!t) return;
-  if (commit('识别导航标题', screenSet(store.spec, id, ['title'], t))) store.ocr[id] = { title: t };
+  const title = store.ocr[id]?.suggest;
+  if (!title) return;
+  if (commit(t('识别导航标题'), screenSet(store.spec, id, ['title'], title))) store.ocr[id] = { title };
 }
-export function clearField(id: string, sub: YamlPath, label = '修改') {
+export function clearField(id: string, sub: YamlPath, label = t('修改')) {
   commit(`${id} ${label}`, screenDel(store.spec, id, sub));
 }
-export function appendField(id: string, sub: YamlPath, item: unknown, label = '添加') {
+export function appendField(id: string, sub: YamlPath, item: unknown, label = t('添加')) {
   const i = screenIndex(store.spec, id);
   if (i < 0) return;
   commit(`${id} ${label}`, appendTo(store.spec, ['screens', i, ...sub], item));
 }
-export function removeFieldAt(id: string, sub: YamlPath, indices: number[], label = '删除') {
+export function removeFieldAt(id: string, sub: YamlPath, indices: number[], label = t('删除')) {
   const i = screenIndex(store.spec, id);
   if (i < 0) return;
   commit(`${id} ${label}`, removeIndices(store.spec, ['screens', i, ...sub], indices));
@@ -1045,21 +1051,18 @@ export function appendPath(label: string, listPath: YamlPath, item: unknown) {
 export function removePathAt(label: string, listPath: YamlPath, index: number) {
   commit(label, removeIndices(store.spec, listPath, [index]));
 }
-export function clearPath(label: string, path: YamlPath) {
-  commit(label, delPath(store.spec, path));
-}
 
 // ---------- 连线 ----------
 
 export function addLink(link: Link): number | null {
   const idx = links.value.length;
-  return commit(`新增连线 ${link.from}`, addLinkPatches(store.spec, link)) ? idx : null;
+  return commit(t('新增连线 {id}', { id: link.from }), addLinkPatches(store.spec, link)) ? idx : null;
 }
 export function updateLink(index: number, link: Link, coalesce?: string) {
-  commit('改连线', replaceLinkPatches(index, link), { coalesce: coalesce ?? `link:${index}` });
+  commit(t('改连线'), replaceLinkPatches(index, link), { coalesce: coalesce ?? `link:${index}` });
 }
 export function deleteLink(index: number) {
-  commit('删除连线', removeLinkPatches(store.spec, index));
+  commit(t('删除连线'), removeLinkPatches(store.spec, index));
   const ui = store.ui;
   ui.popover = null;
   ui.selectedEdge = null;
@@ -1136,7 +1139,5 @@ export function focusFinding(f: Finding) {
   openSheet(sid, 'basic', 'basic-first');
   requestReveal([sid]);
 }
-
-export const apiOfScreen = (s: Screen | undefined): ApiRef[] => (s && Array.isArray(s.apis) ? (s.apis as ApiRef[]) : []);
 
 export { screenIndex };

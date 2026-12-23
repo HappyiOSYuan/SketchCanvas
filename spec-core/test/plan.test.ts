@@ -3,11 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildPlan, executionOrder } from '../src/plan.js';
 import { parseApiDoc } from '../src/apidoc.js';
-import { parseTests } from '../src/tests.js';
 import type { Spec } from '../src/types.js';
 
 const apiDoc = parseApiDoc(readFileSync(new URL('./fixtures/api.md', import.meta.url), 'utf8'));
-const tests = parseTests(readFileSync(new URL('./fixtures/tests.md', import.meta.url), 'utf8'));
 
 const sc = (id: string, extra: object = {}) => ({
   id, title: id, kind: 'form', draft: 'none', design: 'direct', note: 'n', apis: 'none', on: { back: 'keep' }, ...extra,

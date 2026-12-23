@@ -3,7 +3,8 @@ import { growHooks } from '../lib/growFrom';
 const zoomGrow = growHooks({ target: '.pi-zoom-img' });
 const modalGrow = growHooks({ target: '.modal' });
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { defaultRows, filterRows, isTodoErr, pdfImport, rowDir, rowErrors, rowStates, summarize } from '../lib/pdfImport';
+import { t } from '../lib/i18n';
+import { defaultRows, filterRows, isDirErr, isNameErr, isPrefixErr, isTodoErr, pdfImport, rowDir, rowErrors, rowStates, summarize } from '../lib/pdfImport';
 import type { CreatedPackage, PdfFilter, PdfRow } from '../lib/pdfImport';
 import DirPicker from './DirPicker.vue';
 import Icon from './Icon.vue';
@@ -27,7 +28,7 @@ async function checkRepo() {
 watch(repo, () => { void checkRepo(); }, { immediate: true });
 function setRepo(v: string) { repo.value = v; localStorage.setItem('sa.trunk', v); }
 async function chooseRepo() {
-  const p = await window.sa.chooseDirectory('选择 trunk 根目录', repo.value || undefined);
+  const p = await window.sa.chooseDirectory(t('选择 trunk 根目录'), repo.value || undefined);
   if (!p) return;
   const home = await window.sa.homeDir();
   setRepo(p === home || p.startsWith(home + '/') ? '~' + p.slice(home.length) : p);
@@ -62,14 +63,14 @@ const created = computed<CreatedPackage[]>(() => Object.entries(built.value).map
 
 /** 卡片上就近显示的错误：还没填不算错，不显示 */
 const shownErr = (i: number) => (errs.value[i] && !isTodoErr(errs.value[i]) ? errs.value[i] : '');
-const nameBad = (i: number) => /模块名/.test(shownErr(i));
-const prefixBad = (i: number) => /前缀/.test(shownErr(i));
-const dirBad = (i: number) => /代码目录/.test(shownErr(i));
-const classPrefix = (r: PdfRow) => `GF${r.prefix.trim() || '前缀'}<页面id>`;
+const nameBad = (i: number) => isNameErr(shownErr(i));
+const prefixBad = (i: number) => isPrefixErr(shownErr(i));
+const dirBad = (i: number) => isDirErr(shownErr(i));
+const classPrefix = (r: PdfRow) => `GF${r.prefix.trim() || t('前缀')}${t('<页面id>')}`;
 
 const truncated = st.total > st.pages.length;
-const tildeRepo = computed(() => repo.value.trim() || '未设置');
-const outPath = (r: PdfRow) => `${repo.value.trim() || '<trunk 根目录>'}/ModuleDocs/Specs/${r.name.trim() || '<模块名>'}/`;
+const tildeRepo = computed(() => repo.value.trim() || t('未设置'));
+const outPath = (r: PdfRow) => `${repo.value.trim() || t('<trunk 根目录>')}/ModuleDocs/Specs/${r.name.trim() || t('<模块名>')}/`;
 
 // ---------- 操作 ----------
 const picking = ref<number | null>(null);
@@ -186,8 +187,8 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   if (view.value !== 'preview' || phase.value !== 'edit' || picking.value !== null) return;
-  const t = e.target as HTMLElement | null;
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+  const el = e.target as HTMLElement | null;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
   if (e.key === 'ArrowLeft') { go(-1); e.preventDefault(); }
   else if (e.key === 'ArrowRight') { go(1); e.preventDefault(); }
 }
@@ -200,52 +201,52 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 
 <template>
   <div class="modal-mask" @click.self="cancel">
-    <div class="pi-modal" role="dialog" aria-label="导入多页 PDF">
+    <div class="pi-modal" role="dialog" :aria-label="t('导入多页 PDF')">
       <!-- 顶栏 -->
       <div class="pi-head" :class="{ okh: phase === 'done' }">
         <div class="pi-head-l">
           <div v-if="phase === 'edit'" class="pi-head-title">
-            导入多页 PDF
-            <span v-if="truncated" class="badge warn">共 {{ st.total }} 页 · 只取前 {{ total }} 页</span>
-            <span v-else class="badge accent">{{ total }} 页</span>
-            <span v-if="st.currentName" class="badge">当前画布：{{ st.currentName }}</span>
+            {{ t('导入多页 PDF') }}
+            <span v-if="truncated" class="badge warn">{{ t('共 {total} 页 · 只取前 {n} 页', { total: st.total, n: total }) }}</span>
+            <span v-else class="badge accent">{{ t('{n} 页', { n: total }) }}</span>
+            <span v-if="st.currentName" class="badge">{{ t('当前画布：{name}', { name: st.currentName }) }}</span>
           </div>
-          <div v-else-if="phase === 'building'" class="pi-head-title">正在新建需求包</div>
+          <div v-else-if="phase === 'building'" class="pi-head-title">{{ t('正在新建需求包') }}</div>
           <div v-else class="pi-head-title ok">
-            <Icon name="circle-check" />已新建 {{ created.length }} 个需求包
-            <span class="badge pending-split">全部待拆图（0 / {{ created.length }}）</span>
+            <Icon name="circle-check" />{{ t('已新建 {n} 个需求包', { n: created.length }) }}
+            <span class="badge pending-split">{{ t('全部待拆图（0 / {n}）', { n: created.length }) }}</span>
           </div>
           <div class="pi-head-sub">
-            <template v-if="phase === 'edit'">每页是一张拼图；新建的包先暂存拼图，首次打开再自动切框。最多取前 20 页。</template>
-            <template v-else-if="phase === 'building'">正在写入 {{ repo }}/ModuleDocs/Specs/ 并暂存每页拼图…</template>
-            <template v-else>每个包的拼图已暂存完毕，首次打开会自动进入拆图切框；已同步置顶到开始页「最近打开」，随时可逐个继续。</template>
+            <template v-if="phase === 'edit'">{{ t('每页是一张拼图；新建的包先暂存拼图，首次打开再自动切框。最多取前 20 页。') }}</template>
+            <template v-else-if="phase === 'building'">{{ t('正在写入 {path} 并暂存每页拼图…', { path: `${repo}/ModuleDocs/Specs/` }) }}</template>
+            <template v-else>{{ t('每个包的拼图已暂存完毕，首次打开会自动进入拆图切框；已同步置顶到开始页「最近打开」，随时可逐个继续。') }}</template>
           </div>
         </div>
         <div class="pi-head-r">
           <div v-if="phase !== 'done'" class="pi-repo-chip" :class="{ warn: repoState.state === 'inside' || repoState.state === 'missing' }">
             <span>trunk</span>
             <span class="rp" :title="repo">{{ tildeRepo }}</span>
-            <button class="btn sm" :disabled="locked" @click="chooseRepo">更改</button>
+            <button class="btn sm" :disabled="locked" @click="chooseRepo">{{ t('更改') }}</button>
           </div>
-          <button class="pi-close" :disabled="locked" aria-label="关闭" @click="cancel"><Icon name="x" /></button>
+          <button class="pi-close" :disabled="locked" :aria-label="t('关闭')" @click="cancel"><Icon name="x" /></button>
         </div>
       </div>
       <div v-if="phase === 'edit' && repoState.state === 'inside'" class="pi-warn-strip">
         <Icon name="triangle-alert" />
-        <span>检测到上级 trunk 根目录：<span class="rw-fix">{{ repoState.root }}</span></span>
+        <span>{{ t('检测到上级 trunk 根目录：') }}<span class="rw-fix">{{ repoState.root }}</span></span>
         <span class="sp" />
-        <button class="btn sm warn-solid" @click="fixRepo">一键改正为 trunk</button>
-        <button class="btn sm" @click="chooseRepo">重新选择</button>
+        <button class="btn sm warn-solid" @click="fixRepo">{{ t('一键改正为 trunk') }}</button>
+        <button class="btn sm" @click="chooseRepo">{{ t('重新选择') }}</button>
       </div>
       <div v-else-if="phase === 'edit' && repoState.state === 'missing'" class="pi-warn-strip">
-        <Icon name="triangle-alert" /><span>目录不存在：<span class="rw-fix">{{ repo }}</span></span>
+        <Icon name="triangle-alert" /><span>{{ t('目录不存在：') }}<span class="rw-fix">{{ repo }}</span></span>
         <span class="sp" />
-        <button class="btn sm" @click="chooseRepo">重新选择</button>
+        <button class="btn sm" @click="chooseRepo">{{ t('重新选择') }}</button>
       </div>
 
       <!-- 建包进度 -->
       <div v-if="phase === 'building'" class="pi-prog-bar">
-        <span class="pi-prog-txt">正在创建第 {{ prog.i }} / {{ prog.n }} 个：{{ prog.name }}</span>
+        <span class="pi-prog-txt">{{ t('正在创建第 {i} / {n} 个：{name}', { i: prog.i, n: prog.n, name: prog.name }) }}</span>
         <div class="pi-prog-track"><div class="pi-prog-fill" :style="{ width: `${prog.n ? ((prog.i - 1 + 0.5) / prog.n) * 100 : 0}%` }" /></div>
         <span class="pi-prog-pct">{{ prog.n ? Math.round(((prog.i - 1) / prog.n) * 100) : 0 }}%</span>
       </div>
@@ -253,9 +254,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
       <div v-if="phase === 'edit' && failures.length" class="pi-fail-banner">
         <Icon name="circle-alert" />
         <div>
-          <b>有 {{ failures.length }} 个没建成：</b>
-          <span v-for="(f, k) in failures" :key="f.i">{{ k ? '；' : '' }}第 {{ f.i + 1 }} 页「{{ f.name }}」{{ f.message }}</span>
-          <span>。已建好的 {{ builtCount }} 个会自动跳过，改完直接重试。</span>
+          <b>{{ t('有 {n} 个没建成：', { n: failures.length }) }}</b>
+          <span v-for="(f, k) in failures" :key="f.i">{{ k ? t('；') : '' }}{{ t('第 {n} 页「{name}」{message}', { n: f.i + 1, name: f.name, message: f.message }) }}</span>
+          <span>{{ t('。已建好的 {n} 个会自动跳过，改完直接重试。', { n: builtCount }) }}</span>
         </div>
       </div>
 
@@ -264,21 +265,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
         <div class="pi-bar-l">
           <template v-if="view === 'grid'">
             <div class="pi-filter">
-              <button :class="{ on: filter === 'all' }" @click="filter = 'all'">全部 {{ total }}</button>
-              <button :class="{ on: filter === 'new' }" @click="filter = 'new'">新建 {{ rows.filter((r) => r.target === 'new').length }}</button>
-              <button :class="{ on: filter === 'skip' }" @click="filter = 'skip'">跳过 {{ rows.filter((r) => r.target === 'skip').length }}</button>
-              <button v-if="sum.errors" class="err-tab" :class="{ on: filter === 'err' }" @click="filter = 'err'"><i class="dot" />有错 {{ sum.errors }}</button>
+              <button :class="{ on: filter === 'all' }" @click="filter = 'all'">{{ t('全部 {n}', { n: total }) }}</button>
+              <button :class="{ on: filter === 'new' }" @click="filter = 'new'">{{ t('新建 {n}', { n: rows.filter((r) => r.target === 'new').length }) }}</button>
+              <button :class="{ on: filter === 'skip' }" @click="filter = 'skip'">{{ t('跳过 {n}', { n: rows.filter((r) => r.target === 'skip').length }) }}</button>
+              <button v-if="sum.errors" class="err-tab" :class="{ on: filter === 'err' }" @click="filter = 'err'"><i class="dot" />{{ t('有错 {n}', { n: sum.errors }) }}</button>
             </div>
-            <span class="pi-bar-tip">点击任意缩略图可放大看清内容，并在大图旁逐页连续填写</span>
+            <span class="pi-bar-tip">{{ t('点击任意缩略图可放大看清内容，并在大图旁逐页连续填写') }}</span>
           </template>
           <template v-else>
-            <span class="pi-bar-tip strong">正在查看第 {{ cur + 1 }} / {{ total }} 页</span>
-            <span class="pi-bar-tip">{{ sum.todo ? `还有 ${sum.todo} 页未填` : '都填好了' }}{{ skipCount ? ` · 跳过 ${skipCount} 页` : '' }}</span>
+            <span class="pi-bar-tip strong">{{ t('正在查看第 {i} / {n} 页', { i: cur + 1, n: total }) }}</span>
+            <span class="pi-bar-tip">{{ sum.todo ? t('还有 {n} 页未填', { n: sum.todo }) : t('都填好了') }}{{ skipCount ? ` · ${t('跳过 {n} 页', { n: skipCount })}` : '' }}</span>
           </template>
         </div>
         <div class="pi-view-seg">
-          <button :class="{ on: view === 'grid' }" @click="view = 'grid'"><Icon name="layout-grid" />网格总览</button>
-          <button :class="{ on: view === 'preview' }" @click="view = 'preview'"><Icon name="image" />逐页大图</button>
+          <button :class="{ on: view === 'grid' }" @click="view = 'grid'"><Icon name="layout-grid" />{{ t('网格总览') }}</button>
+          <button :class="{ on: view === 'preview' }" @click="view = 'preview'"><Icon name="image" />{{ t('逐页大图') }}</button>
         </div>
       </div>
 
@@ -290,9 +291,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
             <div v-for="(c, k) in created" :key="c.page" class="pi-done-card" :class="{ 'next-hl': k === 0 }" :style="{ '--i': k }">
               <div class="pi-done-thumb"><img :src="doneThumbs[c.page] ?? urls[c.page]" alt="" /></div>
               <div class="pi-done-meta">
-                <div class="pi-done-r1"><b>{{ c.name }}</b><span class="badge pending-split">待拆图</span></div>
+                <div class="pi-done-r1"><b>{{ c.name }}</b><span class="badge pending-split">{{ t('待拆图') }}</span></div>
                 <div class="pi-done-r2" :title="built[c.page].codeDir">{{ built[c.page].codeDir }} · GF{{ built[c.page].prefix }}</div>
-                <div class="pi-done-act"><span class="from">来自第 {{ c.page + 1 }} 页</span></div>
+                <div class="pi-done-act"><span class="from">{{ t('来自第 {n} 页', { n: c.page + 1 }) }}</span></div>
               </div>
             </div>
           </div>
@@ -306,44 +307,44 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
                 <span class="pi-pg-no" :class="{ okc: !!built[i], errc: states[i] === 'err', curc: rowStatus[i] === 'making' }">
                   <span v-if="built[i] || states[i] === 'ok'" class="ok-dot">✓</span>
                   <span v-else-if="states[i] === 'err'" class="err-dot">!</span>
-                  第 {{ i + 1 }} 页<template v-if="built[i] || rowStatus[i]"> · {{ built[i]?.name ?? rows[i].name }}</template>
+                  {{ t('第 {n} 页', { n: i + 1 }) }}<template v-if="built[i] || rowStatus[i]"> · {{ built[i]?.name ?? rows[i].name }}</template>
                 </span>
-                <span v-if="built[i] && phase === 'edit'" class="badge ok">已建好</span>
+                <span v-if="built[i] && phase === 'edit'" class="badge ok">{{ t('已建好') }}</span>
                 <template v-else-if="phase === 'building'">
-                  <span v-if="rowStatus[i] === 'done'" class="badge ok">已建好</span>
-                  <span v-else-if="rowStatus[i] === 'making'" class="badge accent">创建中…</span>
-                  <span v-else-if="rowStatus[i] === 'wait'" class="badge">等待中</span>
+                  <span v-if="rowStatus[i] === 'done'" class="badge ok">{{ t('已建好') }}</span>
+                  <span v-else-if="rowStatus[i] === 'making'" class="badge accent">{{ t('创建中…') }}</span>
+                  <span v-else-if="rowStatus[i] === 'wait'" class="badge">{{ t('等待中') }}</span>
                 </template>
                 <span v-else class="pi-seg">
-                  <button :class="{ on: rows[i].target === 'new' }" @click="onTarget(i, 'new')">新建</button>
-                  <button v-if="st.currentName" :class="{ 'on-cur': rows[i].target === 'current' }" :title="`导入当前「${st.currentName}」`" @click="onTarget(i, 'current')">导入「{{ st.currentName }}」</button>
-                  <button :class="{ 'on-skip': rows[i].target === 'skip' }" @click="onTarget(i, 'skip')">跳过</button>
+                  <button :class="{ on: rows[i].target === 'new' }" @click="onTarget(i, 'new')">{{ t('新建') }}</button>
+                  <button v-if="st.currentName" :class="{ 'on-cur': rows[i].target === 'current' }" :title="t('导入当前「{name}」', { name: st.currentName })" @click="onTarget(i, 'current')">{{ t('导入「{name}」', { name: st.currentName }) }}</button>
+                  <button :class="{ 'on-skip': rows[i].target === 'skip' }" @click="onTarget(i, 'skip')">{{ t('跳过') }}</button>
                 </span>
               </div>
-              <button class="pi-thumb-box" :title="`第 ${i + 1} 页：点开看大图`" @click="openPreview(i)">
+              <button class="pi-thumb-box" :title="t('第 {n} 页：点开看大图', { n: i + 1 })" @click="openPreview(i)">
                 <span class="pi-thumb-sheet"><img :src="urls[i]" alt="" /></span>
-                <span v-if="rows[i].target === 'skip' && !built[i]" class="pi-skip-stamp">已跳过</span>
-                <span v-else class="pi-zoom-pill"><Icon name="maximize" />放大</span>
+                <span v-if="rows[i].target === 'skip' && !built[i]" class="pi-skip-stamp">{{ t('已跳过') }}</span>
+                <span v-else class="pi-zoom-pill"><Icon name="maximize" />{{ t('放大') }}</span>
               </button>
-              <div v-if="built[i]" class="pi-card-note done"><b>已建好 · 自动跳过</b><span>{{ built[i].codeDir }} · GF{{ built[i].prefix }}</span></div>
-              <div v-else-if="rows[i].target === 'skip'" class="pi-card-note"><span>此页不导入，不创建需求包</span><span class="sm">点右上角「新建」可恢复</span></div>
-              <div v-else-if="rows[i].target === 'current'" class="pi-card-note cur"><b>导入「{{ st.currentName }}」</b><span>确定后直接进入拆图切框</span></div>
+              <div v-if="built[i]" class="pi-card-note done"><b>{{ t('已建好 · 自动跳过') }}</b><span>{{ built[i].codeDir }} · GF{{ built[i].prefix }}</span></div>
+              <div v-else-if="rows[i].target === 'skip'" class="pi-card-note"><span>{{ t('此页不导入，不创建需求包') }}</span><span class="sm">{{ t('点右上角「新建」可恢复') }}</span></div>
+              <div v-else-if="rows[i].target === 'current'" class="pi-card-note cur"><b>{{ t('导入「{name}」', { name: st.currentName ?? '' }) }}</b><span>{{ t('确定后直接进入拆图切框') }}</span></div>
               <div v-else class="pi-card-form">
                 <div class="pi-in-row">
-                  <input :id="`pi-name-${i}`" v-model="rows[i].name" class="pi-in" :class="{ bad: nameBad(i) }" :disabled="locked" placeholder="模块名，如 领料拆包" :aria-label="`第 ${i + 1} 页模块名`" />
-                  <input v-model="rows[i].prefix" class="pi-in mono" :class="{ bad: prefixBad(i) }" :disabled="locked" placeholder="类名前缀" :aria-label="`第 ${i + 1} 页类名前缀`" />
+                  <input :id="`pi-name-${i}`" v-model="rows[i].name" class="pi-in" :class="{ bad: nameBad(i) }" :disabled="locked" :placeholder="t('模块名，如 便签')" :aria-label="t('第 {n} 页模块名', { n: i + 1 })" />
+                  <input v-model="rows[i].prefix" class="pi-in mono" :class="{ bad: prefixBad(i) }" :disabled="locked" :placeholder="t('类名前缀')" :aria-label="t('第 {n} 页类名前缀', { n: i + 1 })" />
                 </div>
                 <div class="pi-dir-strip" :class="{ custom: rows[i].dir !== null, bad: dirBad(i) }">
-                  <span class="dl">目录</span>
+                  <span class="dl">{{ t('目录') }}</span>
                   <span class="dv" :title="rowDir(rows[i])">{{ rowDir(rows[i]) }}</span>
-                  <button v-if="rows[i].dir !== null" class="dbtn" :disabled="locked" title="恢复默认 Modules/模块名" @click="rows[i].dir = null">默认</button>
-                  <button class="dbtn" :disabled="locked || !repoOk" :title="repoOk ? '' : '先设好 trunk 根目录'" @click="picking = i">选目录</button>
+                  <button v-if="rows[i].dir !== null" class="dbtn" :disabled="locked" :title="t('恢复默认 Modules/模块名')" @click="rows[i].dir = null">{{ t('默认') }}</button>
+                  <button class="dbtn" :disabled="locked || !repoOk" :title="repoOk ? '' : t('先设好 trunk 根目录')" @click="picking = i">{{ t('选目录') }}</button>
                 </div>
                 <div v-if="shownErr(i)" class="pi-card-err"><Icon name="circle-alert" />{{ shownErr(i) }}</div>
                 <div v-else-if="rowStatus[i] === 'fail'" class="pi-card-err"><Icon name="circle-alert" />{{ failures.find((f) => f.i === i)?.message }}</div>
               </div>
             </div>
-            <div v-if="!shown.length" class="pi-empty">没有符合的页</div>
+            <div v-if="!shown.length" class="pi-empty">{{ t('没有符合的页') }}</div>
           </div>
         </div>
 
@@ -351,61 +352,61 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
         <template v-else>
           <div class="pi-preview-split">
             <div class="pi-stage">
-              <img class="pi-big" :src="urls[cur]" alt="" title="点击放大" @click="openZoom" />
-              <button class="pi-nav-btn prev" :disabled="cur === 0" aria-label="上一页" @click="go(-1)"><Icon name="chevron-down" style="transform: rotate(90deg)" /></button>
-              <button class="pi-nav-btn next" :disabled="cur === total - 1" aria-label="下一页" @click="go(1)"><Icon name="chevron-down" style="transform: rotate(-90deg)" /></button>
-              <span class="pi-stage-meta">第 {{ cur + 1 }} 页 · 拼图原图预览 · 点击放大</span>
+              <img class="pi-big" :src="urls[cur]" alt="" :title="t('点击放大')" @click="openZoom" />
+              <button class="pi-nav-btn prev" :disabled="cur === 0" :aria-label="t('上一页')" @click="go(-1)"><Icon name="chevron-down" style="transform: rotate(90deg)" /></button>
+              <button class="pi-nav-btn next" :disabled="cur === total - 1" :aria-label="t('下一页')" @click="go(1)"><Icon name="chevron-down" style="transform: rotate(-90deg)" /></button>
+              <span class="pi-stage-meta">{{ t('第 {n} 页 · 拼图原图预览 · 点击放大', { n: cur + 1 }) }}</span>
             </div>
             <div class="pi-sideform">
               <div class="pi-sf-head">
-                <b>第 {{ cur + 1 }} 页设置</b>
-                <span v-if="built[cur]" class="badge ok">已建好</span>
+                <b>{{ t('第 {n} 页设置', { n: cur + 1 }) }}</b>
+                <span v-if="built[cur]" class="badge ok">{{ t('已建好') }}</span>
                 <span v-else class="pi-seg">
-                  <button :class="{ on: rows[cur].target === 'new' }" @click="onTarget(cur, 'new')">新建需求包</button>
-                  <button v-if="st.currentName" :class="{ 'on-cur': rows[cur].target === 'current' }" @click="onTarget(cur, 'current')">导入「{{ st.currentName }}」</button>
-                  <button :class="{ 'on-skip': rows[cur].target === 'skip' }" @click="onTarget(cur, 'skip')">跳过</button>
+                  <button :class="{ on: rows[cur].target === 'new' }" @click="onTarget(cur, 'new')">{{ t('新建需求包') }}</button>
+                  <button v-if="st.currentName" :class="{ 'on-cur': rows[cur].target === 'current' }" @click="onTarget(cur, 'current')">{{ t('导入「{name}」', { name: st.currentName }) }}</button>
+                  <button :class="{ 'on-skip': rows[cur].target === 'skip' }" @click="onTarget(cur, 'skip')">{{ t('跳过') }}</button>
                 </span>
               </div>
-              <div v-if="built[cur]" class="pi-side-note done"><b>已建好 · 自动跳过</b><span>{{ built[cur].codeDir }} · GF{{ built[cur].prefix }}</span></div>
-              <div v-else-if="rows[cur].target === 'skip'" class="pi-side-note">此页不导入，不创建需求包。点右上角「新建需求包」可恢复。</div>
-              <div v-else-if="rows[cur].target === 'current'" class="pi-side-note cur"><b>导入「{{ st.currentName }}」</b><span>确定后直接进入拆图切框</span></div>
+              <div v-if="built[cur]" class="pi-side-note done"><b>{{ t('已建好 · 自动跳过') }}</b><span>{{ built[cur].codeDir }} · GF{{ built[cur].prefix }}</span></div>
+              <div v-else-if="rows[cur].target === 'skip'" class="pi-side-note">{{ t('此页不导入，不创建需求包。点右上角「新建需求包」可恢复。') }}</div>
+              <div v-else-if="rows[cur].target === 'current'" class="pi-side-note cur"><b>{{ t('导入「{name}」', { name: st.currentName ?? '' }) }}</b><span>{{ t('确定后直接进入拆图切框') }}</span></div>
               <template v-else>
                 <div class="fld">
-                  <div class="field-label"><span>模块名 <span class="key">name</span></span><span class="hint">必填 · 不能含 / \</span></div>
-                  <input id="pi-pv-name" v-model="rows[cur].name" class="input" :class="{ bad: nameBad(cur) }" placeholder="例如 领料拆包" />
+                  <div class="field-label"><span>{{ t('模块名') }} <span class="key">name</span></span><span class="hint">{{ t('必填 · 不能含 / \\') }}</span></div>
+                  <input id="pi-pv-name" v-model="rows[cur].name" class="input" :class="{ bad: nameBad(cur) }" :placeholder="t('例如 便签')" />
                 </div>
                 <div class="fld">
-                  <div class="field-label"><span>类名前缀 <span class="key">prefix</span></span><span class="hint">必填 · 字母开头</span></div>
-                  <input v-model="rows[cur].prefix" class="input mono" :class="{ bad: prefixBad(cur) }" placeholder="例如 PickSplit" />
+                  <div class="field-label"><span>{{ t('类名前缀') }} <span class="key">prefix</span></span><span class="hint">{{ t('必填 · 字母开头') }}</span></div>
+                  <input v-model="rows[cur].prefix" class="input mono" :class="{ bad: prefixBad(cur) }" :placeholder="t('例如 Memo')" />
                   <div class="rule-line">
-                    <span>类名预览：</span>
+                    <span>{{ t('类名预览：') }}</span>
                     <span class="mono" :class="{ accent: rows[cur].prefix.trim() }">{{ classPrefix(rows[cur]) }}</span>
                   </div>
                 </div>
                 <div class="fld">
-                  <div class="field-label"><span>新页面代码目录 <span class="key">dir</span></span><span v-if="rows[cur].dir === null" class="tag-default">默认</span></div>
+                  <div class="field-label"><span>{{ t('新页面代码目录') }} <span class="key">dir</span></span><span v-if="rows[cur].dir === null" class="tag-default">{{ t('默认') }}</span></div>
                   <div class="default-box" :class="{ confirmed: rows[cur].dir !== null, bad: dirBad(cur) }">
                     <span class="dv">{{ rowDir(rows[cur]) }}</span>
                     <span class="btns">
-                      <button v-if="rows[cur].dir !== null" class="btn sm" @click="rows[cur].dir = null">默认</button>
-                      <button class="btn sm" :disabled="!repoOk" :title="repoOk ? '' : '先设好 trunk 根目录'" @click="picking = cur">在目录树里选</button>
+                      <button v-if="rows[cur].dir !== null" class="btn sm" @click="rows[cur].dir = null">{{ t('默认') }}</button>
+                      <button class="btn sm" :disabled="!repoOk" :title="repoOk ? '' : t('先设好 trunk 根目录')" @click="picking = cur">{{ t('在目录树里选') }}</button>
                     </span>
                   </div>
                 </div>
-                <div class="out-strip"><span class="os-lbl">写入</span><span class="os-val" :title="outPath(rows[cur])">{{ outPath(rows[cur]) }}</span></div>
+                <div class="out-strip"><span class="os-lbl">{{ t('写入') }}</span><span class="os-val" :title="outPath(rows[cur])">{{ outPath(rows[cur]) }}</span></div>
                 <div v-if="shownErr(cur)" class="pi-card-err side"><Icon name="circle-alert" />{{ shownErr(cur) }}</div>
               </template>
               <div class="pi-sf-nav">
                 <span class="tip">{{ cur + 1 }} / {{ total }} · <span class="kbd">←</span> <span class="kbd">→</span></span>
                 <span class="btns">
-                  <button class="btn sm" :disabled="cur === 0" @click="go(-1)">上一页</button>
-                  <button class="btn sm" :disabled="cur === total - 1" @click="go(1)">下一页</button>
+                  <button class="btn sm" :disabled="cur === 0" @click="go(-1)">{{ t('上一页') }}</button>
+                  <button class="btn sm" :disabled="cur === total - 1" @click="go(1)">{{ t('下一页') }}</button>
                 </span>
               </div>
             </div>
           </div>
           <div class="pi-filmstrip">
-            <button v-for="(_, i) in total" :key="i" class="pi-film" :class="{ cur: i === cur, skip: states[i] === 'skip' && !built[i] }" :title="`第 ${i + 1} 页`" @click="cur = i">
+            <button v-for="(_, i) in total" :key="i" class="pi-film" :class="{ cur: i === cur, skip: states[i] === 'skip' && !built[i] }" :title="t('第 {n} 页', { n: i + 1 })" @click="cur = i">
               <img :src="urls[i]" alt="" />
               <span class="pi-film-no">{{ i + 1 }}</span>
               <span class="pi-film-st" :class="built[i] || states[i] === 'ok' || states[i] === 'cur' ? 'ok' : states[i]">{{ built[i] || states[i] === 'ok' || states[i] === 'cur' ? '✓' : states[i] === 'skip' ? '—' : states[i] === 'err' ? '!' : '' }}</span>
@@ -417,28 +418,28 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
       <!-- 底栏 -->
       <div class="pi-foot">
         <div class="pi-foot-sum">
-          <template v-if="phase === 'done'">已写入 <span class="mono">{{ repo }}/ModuleDocs/Specs/</span>（{{ created.length }} 个目录）</template>
-          <template v-else-if="phase === 'building'">正在建包，请稍候…</template>
+          <template v-if="phase === 'done'">{{ t('已写入') }} <span class="mono">{{ repo }}/ModuleDocs/Specs/</span>{{ t('（{n} 个目录）', { n: created.length }) }}</template>
+          <template v-else-if="phase === 'building'">{{ t('正在建包，请稍候…') }}</template>
           <template v-else-if="failures.length">
-            已建好 <b>{{ builtCount }}</b> 个 · 待重试 <b>{{ sum.created }}</b> 个<template v-if="skipCount"> · 跳过 <b>{{ skipCount }}</b> 页</template>
-            <span v-if="sum.errors" class="err-pill">{{ sum.errors }} 处要改</span>
+            {{ t('已建好') }} <b>{{ builtCount }}</b> {{ t('个 · 待重试') }} <b>{{ sum.created }}</b> {{ t('个|量词') }}<template v-if="skipCount"> · {{ t('跳过|汇总') }} <b>{{ skipCount }}</b> {{ t('页|量词') }}</template>
+            <span v-if="sum.errors" class="err-pill">{{ t('{n} 处要改', { n: sum.errors }) }}</span>
           </template>
           <template v-else>
-            <span v-if="sum.current">导入当前「{{ st.currentName }}」<b>{{ sum.current }}</b> 页 · </span>新建 <b>{{ sum.created }}</b> 个 · 跳过 <b>{{ skipCount }}</b> 页<template v-if="sum.todo"> · 还有 {{ sum.todo }} 页未填</template>
-            <span v-if="sum.errors" class="err-pill">{{ sum.errors }} 处要改</span>
-            <span class="sub-rule">类名 = <span class="mono">GF + 前缀 + 页面id</span>（字母开头，仅字母数字）</span>
+            <span v-if="sum.current">{{ t('导入当前「{name}」', { name: st.currentName ?? '' }) }}<b>{{ sum.current }}</b> {{ t('页|量词') }} · </span>{{ t('新建') }} <b>{{ sum.created }}</b> {{ t('个|量词') }} · {{ t('跳过|汇总') }} <b>{{ skipCount }}</b> {{ t('页|量词') }}<template v-if="sum.todo"> · {{ t('还有 {n} 页未填', { n: sum.todo }) }}</template>
+            <span v-if="sum.errors" class="err-pill">{{ t('{n} 处要改', { n: sum.errors }) }}</span>
+            <span class="sub-rule">{{ t('类名 =') }} <span class="mono">{{ t('GF + 前缀 + 页面id') }}</span>{{ t('（字母开头，仅字母数字）') }}</span>
           </template>
         </div>
         <div class="pi-foot-acts">
           <template v-if="phase === 'done'">
-            <button class="btn" @click="finish('back')">回到开始页逐个处理</button>
-            <button class="btn primary" @click="finish('open-first')">打开第 1 个「{{ created[0]?.name }}」并拆图</button>
+            <button class="btn" @click="finish('back')">{{ t('回到开始页逐个处理') }}</button>
+            <button class="btn primary" @click="finish('open-first')">{{ t('打开第 1 个「{name}」并拆图', { name: created[0]?.name ?? '' }) }}</button>
           </template>
           <template v-else>
-            <button class="btn" :disabled="locked" @click="cancel">取消</button>
-            <button v-if="failures.length && builtCount" class="btn" :disabled="locked" @click="toDone">跳过失败项，查看已建的 {{ builtCount }} 个</button>
+            <button class="btn" :disabled="locked" @click="cancel">{{ t('取消') }}</button>
+            <button v-if="failures.length && builtCount" class="btn" :disabled="locked" @click="toDone">{{ t('跳过失败项，查看已建的 {n} 个', { n: builtCount }) }}</button>
             <button class="btn primary" :disabled="!canGo" @click="create">
-              {{ locked ? '正在建包…' : failures.length ? `重试新建（${sum.created}）` : sum.created ? `确定新建（${sum.created}）` : '确定' }}
+              {{ locked ? t('正在建包…') : failures.length ? t('重试新建（{n}）', { n: sum.created }) : sum.created ? t('确定新建（{n}）', { n: sum.created }) : t('确定') }}
             </button>
           </template>
         </div>
@@ -448,15 +449,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
   <Transition :css="false" v-bind="zoomGrow">
   <div v-if="zoomOpen" class="pi-zoom" :class="{ grabbing: zDrag }" @wheel.prevent="onZoomWheel" @pointerdown="onZoomDown" @pointermove="onZoomMove" @pointerup="onZoomUp" @pointercancel="onZoomUp" @click="onZoomBgClick">
     <img class="pi-zoom-img" :class="{ 'z-anim': zAnim }" :src="urls[cur]" alt="" draggable="false" :style="{ visibility: nat.w ? 'visible' : 'hidden', width: nat.w + 'px', height: nat.h + 'px', transform: `translate(${zx}px, ${zy}px) scale(${zk})` }" @load="onZoomLoad" @dblclick="onZoomDbl" />
-    <div class="pi-zoom-page">第 {{ cur + 1 }} / {{ total }} 页</div>
+    <div class="pi-zoom-page">{{ t('第 {i} / {n} 页', { i: cur + 1, n: total }) }}</div>
     <div class="pi-zoom-tools" @pointerdown.stop @click.stop @dblclick.stop>
       <span class="pi-zoom-pct">{{ Math.round(zk * 100) }}%</span>
-      <button title="适应窗口" @click="zFit">适应</button>
-      <button title="原图像素 1:1" @click="zOne()">1:1</button>
-      <button class="ic" title="关闭（Esc）" aria-label="关闭" @click="zoomOpen = false"><Icon name="x" /></button>
+      <button :title="t('适应窗口')" @click="zFit">{{ t('适应') }}</button>
+      <button :title="t('原图像素 1:1')" @click="zOne()">1:1</button>
+      <button class="ic" :title="t('关闭（Esc）')" :aria-label="t('关闭')" @click="zoomOpen = false"><Icon name="x" /></button>
     </div>
-    <button class="pi-zoom-nav prev" :disabled="cur === 0" aria-label="上一页" @pointerdown.stop @click.stop="go(-1)"><Icon name="chevron-down" style="transform: rotate(90deg)" /></button>
-    <button class="pi-zoom-nav next" :disabled="cur === total - 1" aria-label="下一页" @pointerdown.stop @click.stop="go(1)"><Icon name="chevron-down" style="transform: rotate(-90deg)" /></button>
+    <button class="pi-zoom-nav prev" :disabled="cur === 0" :aria-label="t('上一页')" @pointerdown.stop @click.stop="go(-1)"><Icon name="chevron-down" style="transform: rotate(90deg)" /></button>
+    <button class="pi-zoom-nav next" :disabled="cur === total - 1" :aria-label="t('下一页')" @pointerdown.stop @click.stop="go(1)"><Icon name="chevron-down" style="transform: rotate(-90deg)" /></button>
   </div>
   </Transition>
   <Transition :css="false" v-bind="modalGrow">

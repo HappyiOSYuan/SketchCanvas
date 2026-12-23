@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { t } from '../lib/i18n';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { Readiness } from '../lib/readiness';
 import Icon from './Icon.vue';
+import UpdatePill from './UpdatePill.vue';
+import { openSettings } from '../lib/updater';
 
 const props = defineProps<{
   name: string;
@@ -38,11 +41,12 @@ const rest = computed(() => {
   const r = props.readiness;
   if (!r) return '';
   // 顶部只看设计门；写代码前 / 验收前的项留在待办面板里（AI 会在停点问或补）
-  return props.compact ? '' : '查看待办';
+  return props.compact ? '' : t('查看待办');
 });
-function pick(a: 'recheck' | 'reveal' | 'apis' | 'flows' | 'notes') {
+function pick(a: 'recheck' | 'reveal' | 'apis' | 'flows' | 'notes' | 'settings') {
   menuOpen.value = false;
-  if (a === 'recheck') emit('recheck');
+  if (a === 'settings') openSettings();
+  else if (a === 'recheck') emit('recheck');
   else if (a === 'reveal') emit('reveal');
   else if (a === 'apis') emit('openApis');
   else if (a === 'notes') emit('openNotes');
@@ -50,52 +54,55 @@ function pick(a: 'recheck' | 'reveal' | 'apis' | 'flows' | 'notes') {
 }
 const kickTitle = computed(() => {
   const n = props.readiness?.designErrors ?? 0;
-  return n > 0 ? `设计门还差 ${n} 项，清零后可以复制开工指令` : '保存并复制一句话开工指令，贴到 trunk 的 AI 会话（⇧⌘C）';
+  return n > 0 ? t('设计门还差 {n} 项，清零后可以复制开工指令', { n }) : t('保存并复制一句话开工指令，贴到 trunk 的 AI 会话（⇧⌘C）');
 });
 </script>
 
 <template>
   <div class="island left" :class="{ compact }">
-    <button class="home-btn" title="回开始页：打开其他包或新建（有改动先自动保存）" aria-label="回开始页" @click="emit('home')"><Icon name="house" /></button>
+    <button class="home-btn" :title="t('回开始页：打开其他包或新建（有改动先自动保存）')" :aria-label="t('回开始页')" @click="emit('home')"><Icon name="house" /></button>
     <span class="name">{{ name }}</span>
     <span v-if="!compact" class="path" :title="pathLabel">{{ pathLabel }}</span>
-    <span class="badge">{{ pages }} 页</span>
+    <span class="badge">{{ t('{n} 页', { n: pages }) }}</span>
   </div>
 
   <div v-if="readiness" class="island center">
     <button class="capsule" :aria-expanded="panelOpen" @click="emit('togglePanel')">
       <span class="main" :class="ok ? 'ok' : 'bad'">
         <Icon :name="ok ? 'circle-check' : 'circle-alert'" :class="{ 'gate-pop': crossed }" />
-        {{ ok ? '设计门通过 · 0 错' : `设计门 ${readiness.designErrors} 错` }}
+        {{ ok ? t('设计门通过 · 0 错') : t('设计门 {n} 错', { n: readiness.designErrors }) }}
       </span>
-      <span v-if="readiness.designWarns" class="badge warn">{{ readiness.designWarns }} 警</span>
+      <span v-if="readiness.designWarns" class="badge warn">{{ t('{n} 警', { n: readiness.designWarns }) }}</span>
       <span v-if="rest" class="rest">{{ rest }}</span>
       <Icon name="chevron-down" class="chev" />
     </button>
-    <button v-if="pending" class="badge pend" data-test="pending-badge" :title="`${pending.title}\n（点击打开「接口与清单」）`" @click="emit('openApis')">{{ compact ? `${pending.count} 待文档` : pending.text }}</button>
+    <button v-if="pending" class="badge pend" data-test="pending-badge" :title="`${pending.title}\n${t('（点击打开「接口与清单」）')}`" @click="emit('openApis')">{{ compact ? t('{n} 待文档', { n: pending.count }) : pending.text }}</button>
     <button class="btn sm kick" :class="{ done: copied, 'just-ready': crossed }" :disabled="!ok" :title="kickTitle" @click="emit('kickoff')">
-      <Icon :name="copied ? 'circle-check' : 'copy'" />{{ copied ? '已复制' : compact ? '开工指令' : '复制开工指令' }}
+      <Icon :name="copied ? 'circle-check' : 'copy'" />{{ copied ? t('已复制') : compact ? t('开工指令') : t('复制开工指令') }}
     </button>
   </div>
-  <div v-if="readiness && ok && outsideTrunk" class="kick-note" role="note"><Icon name="triangle-alert" />需求包不在 trunk 里，trunk 的 AI 可能读不到</div>
+  <div v-if="readiness && ok && outsideTrunk" class="kick-note" role="note"><Icon name="triangle-alert" />{{ t('需求包不在 trunk 里，trunk 的 AI 可能读不到') }}</div>
 
   <div class="island right">
+    <UpdatePill :compact="compact" />
     <div style="position: relative">
-      <button class="btn" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"><Icon name="more-horizontal" />更多<Icon name="chevron-down" /></button>
+      <button class="btn" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"><Icon name="more-horizontal" />{{ t('更多') }}<Icon name="chevron-down" /></button>
       <Transition name="menu-pop">
         <div v-if="menuOpen" class="menu" @mouseleave="menuOpen = false">
-          <button @click="pick('apis')"><Icon name="file-text" />接口与清单<kbd>⌘.</kbd></button>
-          <button @click="pick('flows')"><Icon name="workflow" />流程与决策</button>
-          <button data-test="menu-notes" @click="pick('notes')"><Icon name="file-text" />说明条目</button>
-          <div class="menu-note">可选：AI 会在写代码前问你、验收前自己补</div>
+          <button @click="pick('apis')"><Icon name="file-text" />{{ t('接口与清单') }}<kbd>⌘.</kbd></button>
+          <button @click="pick('flows')"><Icon name="workflow" />{{ t('流程与决策') }}</button>
+          <button data-test="menu-notes" @click="pick('notes')"><Icon name="file-text" />{{ t('说明条目') }}</button>
+          <div class="menu-note">{{ t('可选：AI 会在写代码前问你、验收前自己补') }}</div>
           <div class="menu-sep" />
-          <button @click="pick('recheck')"><Icon name="refresh-cw" />重新检查</button>
-          <button @click="pick('reveal')"><Icon name="folder-open" />在 Finder 中显示</button>
+          <button @click="pick('recheck')"><Icon name="refresh-cw" />{{ t('重新检查') }}</button>
+          <button @click="pick('reveal')"><Icon name="folder-open" />{{ t('在 Finder 中显示') }}</button>
+          <div class="menu-sep" />
+          <button data-test="menu-settings" @click="pick('settings')"><Icon name="settings" />{{ t('设置…') }}<kbd>⌘,</kbd></button>
         </div>
       </Transition>
     </div>
-    <button class="btn primary" :disabled="readOnly || saving" :title="dirty ? '有未保存的修改（⌘S）' : '保存（⌘S）'" @click="emit('save')">
-      <Icon name="save" />保存<Transition name="dot"><span v-if="dirty" class="dirty-dot" aria-label="未保存">•</span></Transition>
+    <button class="btn primary" :disabled="readOnly || saving" :title="dirty ? t('有未保存的修改（⌘S）') : t('保存（⌘S）')" @click="emit('save')">
+      <Icon name="save" />{{ t('保存') }}<Transition name="dot"><span v-if="dirty" class="dirty-dot" :aria-label="t('未保存')">•</span></Transition>
     </button>
   </div>
 </template>

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'yaml';
+import { isObj } from './util.js';
 
 export const ESCAPE_STAGES = ['decide', 'record', 'transmit', 'implement', 'verify'] as const;
 export const ESCAPE_FIXES = ['spec', 'rule', 'code', 'none'] as const;
@@ -27,7 +28,6 @@ export interface EscapeSummary {
   ruleMisses: EscapeEntry[];
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const SHOULD_CATCH = /^(S\d{2}|test|review|none)$/;
 
 /** 读 escapes.yaml；文件缺失返回空；坏条目进 errors，不抛异常 */

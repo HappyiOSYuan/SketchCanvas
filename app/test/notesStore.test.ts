@@ -4,7 +4,6 @@ import { parse } from 'yaml';
 
 const OCR: Record<string, { text: string; x: number; top: number; h: number }[] | null> = {};
 const writes: string[] = [];
-let calls = 0;
 
 type Store = typeof import('../src/renderer/src/store');
 let S: Store;

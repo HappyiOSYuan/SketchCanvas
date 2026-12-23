@@ -1,17 +1,19 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { autoBranchFields, endpointBase, findEntry, parseApiDoc, parseWhen, valuesOf } from './apidoc.js';
+import { autoBranchFields, endpointBase, findEntry, parseWhen, responseFields, topName, valuesOf } from './apidoc.js';
 import type { ApiDoc, ApiEntry } from './apidoc.js';
 import { expandIds, filterSections, parseTests } from './tests.js';
 import type { TestItem } from './tests.js';
-import { expandHome, extractTypeNames, findClasses, loadSpecFile, resolveSource, safeRepoPath, SpecLoadError } from './load.js';
+import { expandHome, extractTypeNames, findClasses, loadSpecFile, readApiDocCached, resolveSource, safeRepoPath, SpecLoadError } from './load.js';
 import {
   ACTIONS, COMPONENTS, EXISTING_CHANGES, KINDS, ON_VALUES, PRESENT_STYLES,
 } from './types.js';
 import { GATES, RULE_GATE, WARN_BEFORE_GATE, hasRefOrEndpoint, isPendingApi } from './types.js';
 import { analyzeNotes } from './notes.js';
 import { DISPLAY_KINDS, NOTE_SKIP_KINDS } from './types.js';
-import { apiDocChangeFindings, diffApiDocs, readApiDocLock, sha256 } from './apidiff.js';
+import { apiDocChangeFindings, diffApiDocs, readApiDocLock } from './apidiff.js';
+import { arr, isObj, jsonSafe, str } from './util.js';
+import type { Obj } from './util.js';
 import type { ApiDocLock } from './apidiff.js';
 import type { ApiRef, BranchDecl, Finding, Gate, Level, Link, Screen, Spec } from './types.js';
 
@@ -41,10 +43,6 @@ export interface CheckContext {
   repoFileHasType?: (rel: string, name: string) => boolean | undefined;
 }
 
-type Obj = Record<string, any>;
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const str = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
-const arr = <T = any>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 /** 声明了 existing 的页面 = 工程里已有，不新建 */
 const isExisting = (s: unknown) => isObj(s) && s.existing !== undefined && s.existing !== null;
 /** 声明了 variant_of 的页面 = 某页的另一种展示，不是新类 */
@@ -52,7 +50,7 @@ const isVariant = (s: unknown) => isObj(s) && s.variant_of !== undefined && s.va
 /** 展示页只允许写这些字段，其余以主页面为准 */
 const VARIANT_FIELDS = ['id', 'variant_of', 'when', 'draft', 'attachments', 'note', 'prompts', 'messages', 'display'];
 
-export { parseWhen };
+export { parseWhen, responseFields };
 export interface CheckOptions { gate?: Gate }
 
 /** 门之外的 error 降为 info，消息前加「留到 X 门：」；warn / info 不受影响。 */
@@ -72,7 +70,17 @@ export function checkSpec(raw: unknown, ctx: CheckContext = {}, opts: CheckOptio
   return applyGate(checkRules(raw, ctx), opts.gate ?? 'accept');
 }
 
-function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
+/** 规则只跑一次，按三道门各出一份（互不共用对象）。 */
+export function checkGates(raw: unknown, ctx: CheckContext = {}): Record<Gate, Finding[]> {
+  return byGate(checkRules(raw, ctx));
+}
+
+function byGate(all: Finding[]): Record<Gate, Finding[]> {
+  return Object.fromEntries(GATES.map((g) => [g, applyGate(all, g).map((f) => ({ ...f }))])) as Record<Gate, Finding[]>;
+}
+
+function checkRules(input: unknown, ctx: CheckContext): Finding[] {
+  const raw = jsonSafe(input);
   const out: Finding[] = [];
   const add = (id: string, level: Level, message: string, screen?: string) =>
     out.push({ id, level, message, ...(screen ? { screen } : {}) });
@@ -81,7 +89,6 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
     add('S01', 'error', 'spec.yaml 顶层必须是一个映射');
     return out;
   }
-  const spec = raw as unknown as Spec;
   const m = (isObj(raw.module) ? raw.module : {}) as Obj;
   for (const k of ['name', 'repo', 'dir', 'prefix']) {
     if (!str(m[k])) add('S01', 'error', `module.${k} 必填`);
@@ -446,7 +453,7 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
   }
 
   // ---- S10 popTo 上游
-  const roots = entries.map((e) => e.to).filter(hasScreen);
+  const roots = entries.map((e) => e?.to).filter(hasScreen);
   const next = (from: string) => links.filter((l) => l.from === from && (l.action === 'push' || l.action === 'present') && hasScreen(l.to)).map((l) => l.to as string);
   const reach = (starts: string[]) => {
     const seen = new Set<string>(starts);
@@ -525,7 +532,7 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
     for (const d of analysis.danglingMarks) add('S22', 'error', `${d.where}：note「${d.id}」不是 module.notes 里的条目`);
 
     // display / calc 写法
-    screens.forEach((s, si) => {
+    screens.forEach((s) => {
       if (!str(s.id)) return;
       const sid = s.id;
       if (s.display !== undefined && !Array.isArray(s.display)) add('S22', 'error', `${sid}：display 必须是列表`, sid);
@@ -562,15 +569,6 @@ function checkRules(raw: unknown, ctx: CheckContext): Finding[] {
   return out;
 }
 
-const topName = (n: string) => n.split(/[[.]/)[0];
-
-/** S15 用的返回字段：数组响应（所有行都以 []. 开头）取 [].x 的 x；否则跳过嵌套行和 data / error.message。 */
-export function responseFields(entry: ApiEntry): string[] {
-  const names = entry.fields.map((f) => f.name).filter(Boolean);
-  if (names.length && names.every((n) => n.startsWith('[].'))) return names.map((n) => n.slice(3)).filter((n) => !/[[.]/.test(n));
-  return names.filter((n) => !/[[.]/.test(n) && n !== 'data');
-}
-
 /**
  * 由已解析的 spec 构造检查上下文（读接口文档 / 测试清单、查 entries 的类名）。
  * classMemo：画布里频繁重查时，把「在 repo 里找类名」（最慢的一步）的结果按 repo + 类名缓存起来。
@@ -585,17 +583,15 @@ export function buildCheckContext(raw: unknown, specDir: string, classMemo?: Map
       const p = resolveSource(src.api_doc, specDir, repo);
       ctx.apiDocPath = p;
       ctx.apiDocSource = src.api_doc;
-      if (existsSync(p)) {
-        const text = readFileSync(p, 'utf8');
-        ctx.apiDoc = parseApiDoc(text);
-        ctx.apiDocSha = sha256(text);
-      } else ctx.apiDoc = null;
+      const f = tryRead(() => readApiDocCached(p));
+      ctx.apiDoc = f ? f.doc : null;
+      ctx.apiDocSha = f?.sha;
     }
     ctx.apiDocLock = readApiDocLock(specDir);
     if (str(src.tests)) {
       const p = resolveSource(src.tests, specDir, repo);
       ctx.testsPath = p;
-      ctx.tests = existsSync(p) ? filterSections(parseTests(readFileSync(p, 'utf8')), src.tests_sections) : null;
+      ctx.tests = tryRead(() => filterSections(parseTests(readFileSync(p, 'utf8')), src.tests_sections)) ?? null;
     }
     if (repo) {
       ctx.repoExists = existsSync(expandHome(repo));
@@ -620,6 +616,11 @@ export function buildCheckContext(raw: unknown, specDir: string, classMemo?: Map
     }
   }
   return ctx;
+}
+
+/** 源文件不存在 / 读不了（比如指到了目录）= undefined */
+function tryRead<T>(read: () => T): T | undefined {
+  try { return read(); } catch { return undefined; }
 }
 
 function hasSwiftIn(dir: string, depth = 0): boolean {
@@ -655,9 +656,6 @@ export function checkSpecFile(specPath: string, opts: CheckOptions = {}): { find
 /** 一次读文件、查类名，三个门各出一份结果（GUI 取数用，避免重复扫 repo）。 */
 export function checkSpecFileGates(specPath: string): { findings: Record<Gate, Finding[]>; specDir: string } {
   const { raw, ctx, specDir, loadError } = loadCheckInput(specPath);
-  const out = {} as Record<Gate, Finding[]>;
-  for (const g of GATES) {
-    out[g] = loadError ? applyGate([{ id: 'S01', level: 'error', message: loadError }], g) : checkSpec(raw, ctx, { gate: g });
-  }
-  return { findings: out, specDir };
+  const findings = loadError ? byGate([{ id: 'S01', level: 'error', message: loadError }]) : checkGates(raw, ctx);
+  return { findings, specDir };
 }

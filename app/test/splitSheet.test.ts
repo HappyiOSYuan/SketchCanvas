@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { clusterIndex, gridOf, inpaint, ocrLooksLikePage, splitSheet } from '../src/renderer/src/lib/splitSheet';
 import type { SheetImage } from '../src/renderer/src/lib/splitSheet';
@@ -167,6 +168,13 @@ describe('splitSheet', () => {
       expect(Math.abs(boxes[i].w - 238)).toBeLessThanOrEqual(8);
       expect(Math.abs(boxes[i].h - 480)).toBeLessThanOrEqual(8);
     }
+  });
+
+  it('输出逐字节固定：改实现提速时框、连线遮罩、补色结果都不许变', () => {
+    const img = grid();
+    const { boxes, connectors, bg } = splitSheet(img);
+    const sha = (b: string | Uint8Array | Uint8ClampedArray) => createHash('sha1').update(b).digest('hex').slice(0, 10);
+    expect([sha(JSON.stringify(boxes)), sha(connectors!), sha(inpaint(img, connectors!, bg))]).toEqual(['74778dfb5e', '0efde3c2b2', '3cc33f6c26']);
   });
 
   it('整张单页（无缝）：1 块', () => {

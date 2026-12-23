@@ -1,8 +1,9 @@
+import { t } from './i18n';
 import { isPendingApi } from '../../../../../spec-core/src/types';
 import type { ApiDoc, ApiRef, Spec } from '../../../shared/api';
 import { apisOf } from './branches';
 import type { SpecPatch } from '../../../main/saveSpec';
-import { appendTo, screenIndex, setPath } from './specEdit';
+import { screenIndex, setPath } from './specEdit';
 
 type Entry = ApiDoc['entries'][number];
 
@@ -24,7 +25,7 @@ export function pendingApis(spec: Spec): PendingItem[] {
 export function pendingBadge(spec: Spec): { count: number; text: string; title: string } | null {
   const list = pendingApis(spec);
   if (!list.length) return null;
-  return { count: list.length, text: `${list.length} 个接口待文档`, title: list.map((p) => `${p.screen}：${p.purpose}`).join('\n') };
+  return { count: list.length, text: t('{n} 个接口待文档', { n: list.length }), title: list.map((p) => t('{id}：{purpose}', { id: p.screen, purpose: p.purpose })).join('\n') };
 }
 
 /** 给某页加一条待文档接口（只写用途）。 */

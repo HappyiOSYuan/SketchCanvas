@@ -150,7 +150,7 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
     {
       file: 'app-shot-15b-existing-autoname.png', w: 1440, h: 900, open: w15,
       steps: [
-        `await window.__sa.rename('NoteDetail', 'Page1'); window.__sa.pickExisting('Page1', 'Modules/便签/Shared/GFNoteSheetVC.swift', 'GFNoteSheetVC'); await new Promise((r) => setTimeout(r, 600)); window.__sa.openSheet('NoteSheet', 'basic'); await new Promise((r) => setTimeout(r, 300)); document.querySelector('[aria-label="移除这个接口"]')?.click(); await new Promise((r) => setTimeout(r, 400)); document.querySelector('[data-test="api-ex-hint"]')?.scrollIntoView(); return window.__sa.state().screens.join(',')`,
+        `await window.__sa.rename('NoteDetail', 'Page1'); window.__sa.pickExisting('Page1', 'Modules/便签/Shared/GFNoteSheetVC.swift', 'GFNoteSheetVC'); await new Promise((r) => setTimeout(r, 600)); window.__sa.openSheet('NoteSheet', 'basic'); await new Promise((r) => setTimeout(r, 300)); document.querySelector('[data-test="api-remove"]')?.click(); await new Promise((r) => setTimeout(r, 400)); document.querySelector('[data-test="api-ex-hint"]')?.scrollIntoView(); return window.__sa.state().screens.join(',')`,
       ],
     },
     {
