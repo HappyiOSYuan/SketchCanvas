@@ -14,7 +14,7 @@ describe('sa-draft 协议路径', () => {
   symlinkSync(join(root, 'secret.png'), join(pkg, 'drafts', 'link.png'));
 
   it('包内图片可读（含中文名与 URL 编码）', () => {
-    expect(resolveDraftPath(pkg, '/drafts/A.png')).toMatch(/drafts\/A\.png$/);
+    expect(resolveDraftPath(pkg, '/drafts/A.png')).toMatch(/drafts[\\/]A\.png$/);
     writeFileSync(join(pkg, 'drafts', '便签.png'), 'x');
     expect(resolveDraftPath(pkg, '/drafts/' + encodeURIComponent('便签.png'))).toMatch(/便签\.png$/);
   });

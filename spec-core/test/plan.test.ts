@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { buildPlan, executionOrder } from '../src/plan.js';
+import { buildPlan, executionOrder, slashPath } from '../src/plan.js';
 import { parseApiDoc } from '../src/apidoc.js';
 import type { Spec } from '../src/types.js';
+
+// 计划里的绝对路径按当前平台算（win32 带盘符、用 /）
+const abs = (p: string) => resolve(p).replaceAll('\\', '/');
 
 const apiDoc = parseApiDoc(readFileSync(new URL('./fixtures/api.md', import.meta.url), 'utf8'));
 
@@ -36,8 +40,8 @@ test('附图与总览图写进计划', () => {
   s.module.overviews = ['drafts/overview/a.png'];
   s.screens[0].attachments = ['drafts/notes/a-1.png', 'drafts/notes/a-2.png'];
   const r = buildPlan(s, { specDir: '/pkg' });
-  assert.match(r.planMd, /总览图：\/pkg\/drafts\/overview\/a\.png（只作参考，以 spec 为准）/);
-  assert.match(r.screens.A, /附图：\/pkg\/drafts\/notes\/a-1\.png、\/pkg\/drafts\/notes\/a-2\.png（需求说明截图，按图里文字理解）/);
+  assert.ok(r.planMd.includes(`总览图：${abs('/pkg/drafts/overview/a.png')}（只作参考，以 spec 为准）`));
+  assert.ok(r.screens.A.includes(`附图：${abs('/pkg/drafts/notes/a-1.png')}、${abs('/pkg/drafts/notes/a-2.png')}（需求说明截图，按图里文字理解）`));
   assert.doesNotMatch(r.screens.B, /附图/);
 });
 
@@ -53,7 +57,7 @@ test('执行顺序：入口开始、按层、同层按 screens 顺序、不可�
 
 test('骨架命令：已存在的类跳过并从命令里去掉；全部存在写无需生成', () => {
   const some = buildPlan(spec(), { existing: ['GFPA', 'GFPB'] }).planMd;
-  assert.match(some, /Tools\/new_module_swift\.sh PC,PD,PLost \/tmp\/repo\/Modules\/X/);
+  assert.ok(some.includes(`Tools/new_module_swift.sh PC,PD,PLost ${abs('/tmp/repo/Modules/X')}`));
   assert.match(some, /GFPA（已存在，跳过）/);
   const none = buildPlan(spec()).planMd;
   assert.match(none, /Tools\/new_module_swift\.sh PA,PB,PC,PD,PLost /);
@@ -122,8 +126,8 @@ test('骨架命令：按 screen.dir ?? module.dir 分组，每个目录一条命
   (sp.screens[1] as any).dir = 'Modules/Other';
   (sp.screens[2] as any).dir = 'Modules/Other';
   const md = buildPlan(sp).planMd;
-  assert.match(md, /Tools\/new_module_swift\.sh PA,PD,PLost \/tmp\/repo\/Modules\/X\n/);
-  assert.match(md, /Tools\/new_module_swift\.sh PB,PC \/tmp\/repo\/Modules\/Other\n/);
+  assert.ok(md.includes(`Tools/new_module_swift.sh PA,PD,PLost ${abs('/tmp/repo/Modules/X')}\n`));
+  assert.ok(md.includes(`Tools/new_module_swift.sh PB,PC ${abs('/tmp/repo/Modules/Other')}\n`));
   const some = buildPlan(sp, { existing: ['GFPB', 'GFPC'] }).planMd;
   assert.doesNotMatch(some, /Modules\/Other\n/);
 });
@@ -160,4 +164,9 @@ test('已有页面：页面文件 none 一行说明，modify 写改动说明和�
   const mod = buildPlan(withExisting('modify')).screens.Shared;
   assert.match(mod, /共用页面：停点 1 前不改代码/);
   assert.match(mod, /## 要改什么\n\n加一行提示/);
+});
+
+test('计划里的路径：win32 换成 /，其他平台原样', () => {
+  assert.equal(slashPath('D:\\pkg\\drafts\\a.png', 'win32'), 'D:/pkg/drafts/a.png');
+  assert.equal(slashPath('/pkg/a\\b.png', 'darwin'), '/pkg/a\\b.png');
 });

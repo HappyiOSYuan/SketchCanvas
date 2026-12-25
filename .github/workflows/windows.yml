@@ -53,6 +53,14 @@ jobs:
           if (-not $setup) { throw 'setup exe missing' }
           if (-not (Select-String -Path latest.yml -SimpleMatch $setup.Name)) { throw "latest.yml does not list $($setup.Name)" }
 
+      # runner 默认 1024x768，1440x900 的截图窗口会被缩小
+      - name: Enlarge the display for screenshots
+        if: ${{ !cancelled() }}
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "could not change resolution: $_" }
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Host "screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+
       - name: Silent install and smoke test
         if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         run: |
@@ -75,24 +83,43 @@ jobs:
           if ($pngs.Count -lt 10) { throw "only $($pngs.Count) screenshots" }
           if ($pngs | Where-Object Length -lt 5000) { throw 'blank screenshot' }
 
-      - name: Install into a folder with spaces and Chinese, then update in place
+      - name: Install into a folder with spaces and Chinese
+        id: custom
         if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
+        run: |
+          $setup = (Get-Item app\dist\Sketch-Canvas-*-win-x64-setup.exe).FullName
+          $dir = "$env:RUNNER_TEMP\安装 目录\Sketch Canvas"
+          # /D= 必须放最后且不加引号
+          Start-Process -FilePath $setup -ArgumentList "/S /D=$dir" -Wait
+          if (-not (Test-Path "$dir\Sketch Canvas.exe")) { throw 'not installed into the requested folder' }
+          if (-not (Test-Path "$dir\Uninstall Sketch Canvas.exe")) { throw 'uninstaller missing' }
+
+      # 用装好的程序识别一张中文图、渲染一个两页 PDF（顺带覆盖中文安装路径）
+      - name: Engine self check
+        if: ${{ !cancelled() && steps.custom.outcome == 'success' }}
+        run: |
+          $exe = "$env:RUNNER_TEMP\安装 目录\Sketch Canvas\Sketch Canvas.exe"
+          $out = "$env:RUNNER_TEMP\selfcheck.json"
+          $log = "$env:RUNNER_TEMP\selfcheck.log"
+          $err = "$env:RUNNER_TEMP\selfcheck.err.log"
+          $p = Start-Process -FilePath $exe -ArgumentList '--shot', "--selfcheck=$out" -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
+          $done = $p.WaitForExit(300000)
+          if (-not $done) { $p.Kill($true) }
+          # 不论成败都先把日志打出来
+          Get-Content $log, $err, $out -Encoding utf8 -ErrorAction SilentlyContinue
+          if (-not $done) { throw 'engine self check timed out' }
+          if (-not (Test-Path $out)) { throw 'engine self check wrote no result' }
+          if (-not (Get-Content $out -Raw -Encoding utf8 | ConvertFrom-Json).ok) { throw 'engine self check failed' }
+
+      - name: Launch and update in place
+        if: ${{ !cancelled() && steps.custom.outcome == 'success' }}
         run: |
           $setup = (Get-Item app\dist\Sketch-Canvas-*-win-x64-setup.exe).FullName
           $dir = "$env:RUNNER_TEMP\安装 目录\Sketch Canvas"
           $exe = "$dir\Sketch Canvas.exe"
           function Get-Running { Get-Process -Name 'Sketch Canvas' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir\*" } }
-          # /D= 必须放最后且不加引号
-          Start-Process -FilePath $setup -ArgumentList "/S /D=$dir" -Wait
-          if (-not (Test-Path $exe)) { throw 'not installed into the requested folder' }
-          if (-not (Test-Path "$dir\Uninstall Sketch Canvas.exe")) { throw 'uninstaller missing' }
-          # 用装好的程序识别一张中文图、渲染一个两页 PDF（顺带覆盖中文安装路径）
-          $out = "$env:RUNNER_TEMP\selfcheck.json"
-          $p = Start-Process -FilePath $exe -ArgumentList '--shot', "--selfcheck=$out" -PassThru
-          if (-not $p.WaitForExit(300000)) { $p.Kill($true); throw 'engine self check timed out' }
-          if (-not (Test-Path $out)) { throw 'engine self check wrote no result' }
-          Get-Content $out -Encoding utf8
-          if (-not (Get-Content $out -Raw -Encoding utf8 | ConvertFrom-Json).ok) { throw 'engine self check failed' }
+          # 自检超时等情况可能留下进程
+          Get-Running | Stop-Process -Force
           Start-Process -FilePath $exe
           Start-Sleep -Seconds 15
           if (-not (Get-Running)) { throw 'app did not stay running' }
@@ -121,4 +148,5 @@ jobs:
           path: |
             ${{ runner.temp }}/shots/*.png
             ${{ runner.temp }}/selfcheck.json
+            ${{ runner.temp }}/selfcheck*.log
           if-no-files-found: warn

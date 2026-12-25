@@ -13,6 +13,10 @@ import type { TestSuggestion } from './suggest.js';
 import type { ApiRef, BranchDecl, Finding, Flow, Link, Message, Screen, Spec } from './types.js';
 import { isPendingApi, kindLabel } from './types.js';
 
+/** 写进计划和命令里的绝对路径：win32 一律用 /（反斜杠在 markdown 和 Git Bash 里会被吃掉）；其他平台原样。 */
+export const slashPath = (p: string, platform: NodeJS.Platform = process.platform) => (platform === 'win32' ? p.replaceAll('\\', '/') : p);
+const abs = (...parts: string[]) => slashPath(resolve(...parts));
+
 export interface PlanContext {
   apiDoc?: ApiDoc | null;
   tests?: TestItem[] | null;
@@ -107,7 +111,7 @@ function notesSection(spec: Spec, id: string, ctx: PlanContext): string[] {
   for (const n of ns) {
     out.push(`### ${n.note.id}`, '');
     const meta: string[] = [];
-    if (n.note.image) meta.push(`图片：${resolve(ctx.specDir ?? '.', n.note.image)}`);
+    if (n.note.image) meta.push(`图片：${abs(ctx.specDir ?? '.', n.note.image)}`);
     if (n.moduleScope) meta.push('范围：整个模块');
     if (meta.length) out.push(meta.join('｜'), '');
     if (n.note.ocr === true) out.push('识别未确认：这段文字是识别出来的，和图对不上时以图为准并告诉用户', '');
@@ -212,10 +216,10 @@ function variantLines(spec: Spec, id: string, ctx: PlanContext): string[] {
   if (!vs.length) return [];
   const out: string[] = ['## 多种展示', '', `这页有 ${vs.length + 1} 种展示（同一个类、同一个文件）：在 ${id} 里按下面的 when 分支显示，不要为展示新建类。`, ''];
   for (const v of vs) {
-    const draft = v.draft && v.draft !== 'none' ? `图 ${resolve(ctx.specDir ?? '.', v.draft)}` : '无图';
+    const draft = v.draft && v.draft !== 'none' ? `图 ${abs(ctx.specDir ?? '.', v.draft)}` : '无图';
     out.push(`- ${v.id}：${v.when ?? '（未写）'}，${draft}`);
     if (v.note) out.push(`  - 和主页面的差异：${v.note}`);
-    for (const a of arr<string>(v.attachments)) out.push(`  - 附图：${resolve(ctx.specDir ?? '.', a)}`);
+    for (const a of arr<string>(v.attachments)) out.push(`  - 附图：${abs(ctx.specDir ?? '.', a)}`);
     const pr = [...arr<string>(v.prompts?.do).map((x) => `do：${x}`), ...arr<string>(v.prompts?.dont).map((x) => `dont：${x}`)];
     for (const x of pr) out.push(`  - ${x}`);
     for (const m of arr<{ when?: string; component: string; text: string }>(v.messages)) out.push(`  - 提示：${dash(m.when)}｜${m.component}｜${String(m.text ?? '').replace(/\n/g, '\\n')}`);
@@ -281,8 +285,8 @@ function existingMd(spec: Spec, s: Screen & { existing: NonNullable<Screen['exis
     out.push('共用页面：停点 1 前不改代码；停点 1 列出要改的文件和改动点，用户确认后才改。', '');
     out.push('## 要改什么', '', s.note ?? '（未写）', '');
   }
-  if (s.draft && s.draft !== 'none') out.push(`参考截图：${resolve(ctx.specDir ?? '.', s.draft)}`, '');
-  const att = arr<string>(s.attachments).map((a) => resolve(ctx.specDir ?? '.', a));
+  if (s.draft && s.draft !== 'none') out.push(`参考截图：${abs(ctx.specDir ?? '.', s.draft)}`, '');
+  const att = arr<string>(s.attachments).map((a) => abs(ctx.specDir ?? '.', a));
   if (att.length) out.push(`附图：${att.join('、')}（需求说明截图，按图里文字理解）`, '');
   const outLinks = arr<Link>(spec.links).filter((l) => l.from === s.id);
   out.push('## 出边', '');
@@ -302,11 +306,11 @@ function existingMd(spec: Spec, s: Screen & { existing: NonNullable<Screen['exis
 function screenMd(spec: Spec, s: Screen, ctx: PlanContext): string {
   if (isExistingScreen(s)) return existingMd(spec, s, ctx);
   const out: string[] = [];
-  const draft = s.draft === 'none' || !s.draft ? '无草稿图' : resolve(ctx.specDir ?? '.', s.draft);
+  const draft = s.draft === 'none' || !s.draft ? '无草稿图' : abs(ctx.specDir ?? '.', s.draft);
   out.push(`# ${s.id}（${className(spec, s.id)}）`, '');
   out.push(`导航标题：${s.title || spec.module.name}｜kind：${s.kind}（${kindLabel(s.kind)}）｜design：${s.design}｜草稿图：${draft}`, '');
   if (s.note) out.push(`备注：${s.note}`, '');
-  const att = arr<string>(s.attachments).map((a) => resolve(ctx.specDir ?? '.', a));
+  const att = arr<string>(s.attachments).map((a) => abs(ctx.specDir ?? '.', a));
   if (att.length) out.push(`附图：${att.join('、')}（需求说明截图，按图里文字理解）`, '');
 
   out.push('## 提示词', '');
@@ -507,7 +511,7 @@ export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
   p.push('## 1. 概况', '');
   if (errors > 0) p.push(`未就绪：${errors} 个 error，见 report.md`, '');
   p.push(`- 模块名：${m.name}`, `- repo：${m.repo}`, `- dir：${m.dir}`, `- 页面数：${spec.screens.filter((s) => !isVariantScreen(s)).length}${spec.screens.some(isVariantScreen) ? `（另有 ${spec.screens.filter(isVariantScreen).length} 个是某页的另一种展示，不单独建类）` : ''}`, `- 连线数：${linkCount}`, `- 就绪检查：${errors} 个 error，${warns} 个 warn`);
-  const ovs = arr<string>(m.overviews).map((a) => resolve(ctx.specDir ?? '.', a));
+  const ovs = arr<string>(m.overviews).map((a) => abs(ctx.specDir ?? '.', a));
   if (ovs.length) p.push(`- 总览图：${ovs.join('、')}（只作参考，以 spec 为准）`);
   p.push('');
 
@@ -528,7 +532,7 @@ export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
       groups.get(d)!.push(s);
     }
     p.push('在 repo 根目录执行：', '', '```');
-    for (const [d, ss] of groups) p.push(`Tools/${GENERATOR} ${ss.map((s) => m.prefix + s.id).join(',')} ${resolve(repoAbs, d)}`);
+    for (const [d, ss] of groups) p.push(`Tools/${GENERATOR} ${ss.map((s) => m.prefix + s.id).join(',')} ${abs(repoAbs, d)}`);
     p.push('```', '');
   }
   p.push('类名：');
@@ -549,7 +553,7 @@ export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
     const mains = [...new Set(variants.map((v) => v.variant_of))];
     for (const mid of mains) {
       p.push(`- ${mid}（${className(spec, mid)}）共 ${variantsOf(spec, mid).length + 1} 种展示：`);
-      for (const v of variantsOf(spec, mid)) p.push(`  - ${v.id}：${v.when ?? '（未写）'}，图 ${v.draft && v.draft !== 'none' ? resolve(ctx.specDir ?? '.', v.draft) : '无'}`);
+      for (const v of variantsOf(spec, mid)) p.push(`  - ${v.id}：${v.when ?? '（未写）'}，图 ${v.draft && v.draft !== 'none' ? abs(ctx.specDir ?? '.', v.draft) : '无'}`);
     }
     p.push('');
   }

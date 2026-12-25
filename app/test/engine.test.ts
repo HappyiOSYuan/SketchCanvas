@@ -171,6 +171,16 @@ describe('PDF 渲染（PDFium wasm）', () => {
     expect(pdf.render(textPdf('x'), 0)).toEqual({ pages: [], total: 1 });
     expect(pdf.render(new TextEncoder().encode('hello'), 20)).toBeNull();
   });
+
+  it('记录渲染过程和失败原因', async () => {
+    const pdf = await loadPdfEngine();
+    const notes: string[] = [];
+    expect(pdf.render(new TextEncoder().encode('hello'), 20, (n) => notes.push(n))).toBeNull();
+    expect(notes.join('\n')).toMatch(/FPDF_LoadMemDocument failed: error \d+/);
+    notes.length = 0;
+    pdf.render(textPdf('A'), 1, (n) => notes.push(n));
+    expect(notes.join('\n')).toMatch(/page 1: rendered \d+x\d+/);
+  });
 });
 
 const models = join(__dirname, '..', 'resources', 'ocr');

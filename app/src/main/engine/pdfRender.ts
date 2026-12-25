@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
 import { fontCandidates, fontDirs, fontTable } from './fonts';
 import { encodePng } from './png';
+import type { Note } from './protocol';
 
 export interface Area { x: number; y: number; w: number; h: number }
 
@@ -42,7 +43,7 @@ export function renderScale(w: number, h: number): number {
   return long * scale > 6000 ? 6000 / long : scale;
 }
 
-export interface PdfEngine { render(pdf: Uint8Array, maxPages: number): { pages: Uint8Array[]; total: number } | null }
+export interface PdfEngine { render(pdf: Uint8Array, maxPages: number, note?: Note): { pages: Uint8Array[]; total: number } | null }
 
 const BGRA_FORMAT = 4;
 const FLAG_ANNOT = 0x01;
@@ -53,7 +54,8 @@ export async function loadPdfEngine(): Promise<PdfEngine> {
   const wasm = readFileSync(require.resolve('@embedpdf/pdfium/pdfium.wasm'));
   const m = await init({ wasmBinary: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) as ArrayBuffer });
   m.PDFiumExt_Init();
-  installSystemFonts(m);
+  let note: Note = () => {};
+  installSystemFonts(m, (text) => note(text));
   const em = emscripten(m);
   const mem = em.wasmExports as unknown as { malloc(n: number): number; free(p: number): void };
 
@@ -82,21 +84,30 @@ export async function loadPdfEngine(): Promise<PdfEngine> {
   }
 
   return {
-    render(pdf, maxPages) {
+    render(pdf, maxPages, report = () => {}) {
+      note = report;
+      note(`pdf input: ${pdf.length} bytes, head ${JSON.stringify(Buffer.from(pdf.subarray(0, 8)).toString('latin1'))}`);
       const data = alloc(pdf.length || 1);
       let doc = 0;
       try {
         em.HEAPU8.set(pdf, data);
         doc = m.FPDF_LoadMemDocument(data, pdf.length, '');
-        if (!doc) return null; // 加密、损坏、不是 PDF
+        if (!doc) {
+          note(`FPDF_LoadMemDocument failed: error ${m.FPDF_GetLastError()}`); // 加密、损坏、不是 PDF
+          return null;
+        }
         const total = m.FPDF_GetPageCount(doc);
         const pages: Uint8Array[] = [];
         for (let i = 0; i < Math.min(total, maxPages); i++) {
           const page = m.FPDF_LoadPage(doc, i);
-          if (!page) continue;
+          if (!page) {
+            note(`page ${i + 1}: FPDF_LoadPage failed`);
+            continue;
+          }
           try {
             const pw = m.FPDF_GetPageWidthF(page), ph = m.FPDF_GetPageHeightF(page);
             const w1 = Math.round(pw), h1 = Math.round(ph);
+            note(`page ${i + 1}: ${pw}x${ph}pt`);
             if (w1 <= 0 || h1 <= 0) continue;
             const ink = inkBounds(raster(page, 0, 0, 1, w1, h1), w1, h1);
             const area = ink ? contentArea(ink, pw, ph) : { x: 0, y: 0, w: pw, h: ph };
@@ -104,6 +115,7 @@ export async function loadPdfEngine(): Promise<PdfEngine> {
             const w = Math.round(area.w * scale), h = Math.round(area.h * scale);
             if (w <= 0 || h <= 0) continue;
             pages.push(encodePng(w, h, raster(page, area.x, area.y, scale, w, h)));
+            note(`page ${i + 1}: rendered ${w}x${h}${ink ? '' : ' (blank)'}`);
           } finally {
             m.FPDF_ClosePage(page);
           }
@@ -121,7 +133,7 @@ export async function loadPdfEngine(): Promise<PdfEngine> {
 const emscripten = (m: WrappedPdfiumModule) => m.pdfium as WrappedPdfiumModule['pdfium'] & { HEAPU8: Uint8Array };
 
 /** 装一个 FPDF_SYSFONTINFO：PDFium 找不到嵌入字体时回调这里读系统字体文件。 */
-function installSystemFonts(m: WrappedPdfiumModule): void {
+function installSystemFonts(m: WrappedPdfiumModule, note: Note): void {
   const em = emscripten(m);
   const mem = em.wasmExports as unknown as { malloc(n: number): number };
   const fonts: { name: string; data: Uint8Array; charset: number }[] = []; // 句柄 = 下标 + 1
@@ -133,7 +145,7 @@ function installSystemFonts(m: WrappedPdfiumModule): void {
       for (const dir of fontDirs()) {
         const p = join(dir, name);
         if (!existsSync(p)) continue;
-        try { d = readFileSync(p); break; } catch { /* 读不了：试下一个 */ }
+        try { d = readFileSync(p); break; } catch (e) { note(`font read failed: ${String(e)}`); }
       }
       files.set(name, d);
     }
@@ -142,12 +154,16 @@ function installSystemFonts(m: WrappedPdfiumModule): void {
   const open = (face: string, charset: number, bold: boolean, serif: boolean): number => {
     for (const name of fontCandidates(face, charset, bold, serif)) {
       const data = read(name);
-      if (data) return fonts.push({ name, data, charset });
+      if (data) {
+        note(`font "${face}" (charset ${charset}) -> ${name}, ${data.length} bytes`);
+        return fonts.push({ name, data, charset });
+      }
     }
+    note(`font "${face}" (charset ${charset}) -> builtin`);
     return 0;
   };
   // 回调里抛异常会把 wasm 调用栈打断，一律吞掉当作没有
-  const safe = <A extends number[]>(fn: (...a: A) => number) => (...a: A) => { try { return fn(...a); } catch { return 0; } };
+  const safe = <A extends number[]>(fn: (...a: A) => number) => (...a: A) => { try { return fn(...a); } catch (e) { note(`font callback error: ${String(e)}`); return 0; } };
 
   const callbacks: [((...a: number[]) => unknown) | null, string][] = [
     [null, ''], // Release

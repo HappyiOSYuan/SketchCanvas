@@ -920,7 +920,8 @@ button.badge.pend:hover { background: var(--accent-bg); color: var(--text-primar
 .sec .note-item .nt-sc { color: var(--text-tertiary); font-size: 11px; }
 
 /* ---------- Windows：没有红绿灯，右上角给系统的最小化 / 最大化 / 关闭让位 ---------- */
-html[data-platform='win32'] { --caption-w: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px))); }
+/* 三个系统按钮宽 138px：env() 报得更小时（CI 的隐藏窗口出现过）也不少留 */
+html[data-platform='win32'] { --caption-w: max(138px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)))); }
 html[data-platform='win32'] .island.left { padding-left: 10px; }
 html[data-platform='win32'] .island.right { right: calc(var(--caption-w) + 8px); }
 html[data-platform='win32'] .b-header { padding-left: 20px; padding-right: calc(var(--caption-w) + 8px); }
@@ -931,6 +932,11 @@ html[data-platform='win32'] .pi-zoom-page { left: 14px; }
 @media (max-width: 1100px) {
   html[data-platform='win32'] .island.center, html[data-platform='win32'] .kick-note { left: calc(50% - 60px); }
 }
+/* 滚动条：系统默认的又粗又灰还占宽度；改成细条、轨道透明（mac 是悬浮滚动条，不动） */
+html[data-platform='win32'] ::-webkit-scrollbar { width: 8px; height: 8px; }
+html[data-platform='win32'] ::-webkit-scrollbar-track, html[data-platform='win32'] ::-webkit-scrollbar-corner { background: transparent; }
+html[data-platform='win32'] ::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); background-clip: padding-box; border: 2px solid transparent; border-radius: 4px; }
+html[data-platform='win32'] ::-webkit-scrollbar-thumb:hover { background-color: rgba(128, 128, 128, 0.65); }
 /* 在非 Windows 上出 win 布局截图时的占位按钮 */
 #caption-stub { position: fixed; top: 0; right: 0; z-index: 10000; width: 138px; display: flex; pointer-events: none; font-size: 11px; }
 #caption-stub span { flex: 1; display: flex; align-items: center; justify-content: center; }
