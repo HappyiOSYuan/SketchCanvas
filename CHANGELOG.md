@@ -2,7 +2,7 @@
 
 每个版本的下载见 [Releases](https://github.com/HappyiOSYuan/SketchCanvas/releases)。
 
-## 1.8.0 · 未发布
+## 1.8.0 · 2026-12-25
 - **支持 Windows**：Windows 10 / 11 x64，功能和界面与 macOS 版一致，快捷键用 `Ctrl`；安装包只装给当前用户，不需要管理员权限，没有代码签名。
 - Windows 上文字识别和 PDF 渲染都在本机完成，不联网；macOS 仍用系统自带的。
 - Windows 版同样自动更新：下载后校验，重启或退出时装上。
