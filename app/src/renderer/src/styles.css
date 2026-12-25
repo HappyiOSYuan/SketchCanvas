@@ -922,6 +922,8 @@ button.badge.pend:hover { background: var(--accent-bg); color: var(--text-primar
 /* ---------- Windows：没有红绿灯，右上角给系统的最小化 / 最大化 / 关闭让位 ---------- */
 /* 三个系统按钮宽 138px：env() 报得更小时（CI 的隐藏窗口出现过）也不少留 */
 html[data-platform='win32'] { --caption-w: max(138px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)))); }
+/* 等宽字体：Consolas 没有中文，中文接微软雅黑，和界面其他地方一致 */
+html[data-platform='win32'] { --mono: Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace; }
 html[data-platform='win32'] .island.left { padding-left: 10px; }
 html[data-platform='win32'] .island.right { right: calc(var(--caption-w) + 8px); }
 html[data-platform='win32'] .b-header { padding-left: 20px; padding-right: calc(var(--caption-w) + 8px); }
