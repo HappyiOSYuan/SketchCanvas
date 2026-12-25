@@ -14,8 +14,8 @@ export type UpdateState =
       /** 按当前界面语言给出 */
       message: string;
       version?: string;
-      /** 为什么替换不了自己（errorKind "location"）：在磁盘映像里 / 文件夹不能写 */
-      reason?: 'dmg' | 'dir';
+      /** 为什么替换不了自己（errorKind "location"）。mac：在磁盘映像里 / 文件夹不能写；Windows：不是安装包装的 / 安装目录不能写 */
+      reason?: 'dmg' | 'dir' | 'win-setup' | 'win-dir';
       path?: string;
       /** 下载失败时已经下了多少 */
       bytes?: number;

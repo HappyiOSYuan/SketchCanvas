@@ -8,6 +8,8 @@ import findings from './en/findings';
 import main from './en/main';
 import start from './en/start';
 import update from './en/update';
+import { currentPlatform } from '../platform';
+import type { Platform } from '../platform';
 
 export type Locale = 'zh' | 'en';
 export type LangPref = 'system' | Locale;
@@ -25,9 +27,29 @@ export function resolveLocale(pref: LangPref, systemLangs: readonly string[]): L
   return systemLangs[0]?.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
+/**
+ * 把模板里的 mac 快捷键和叫法换成 Windows 的。只对模板做（代入参数之前），不会改到用户数据。
+ */
+export function platformText(text: string, locale: Locale, platform: Platform = currentPlatform()): string {
+  if (platform !== 'win32') return text;
+  const out = text
+    .replace(/⇧\s*⌘|⌘\s*⇧/g, 'Ctrl+Shift+')
+    .replace(/⌘/g, 'Ctrl+')
+    .replace(/⌥(?=[A-Za-z0-9])/g, 'Alt+')
+    .replace(/⌥/g, 'Alt')
+    .replace(/⇧(?=[A-Za-z0-9])/g, 'Shift+')
+    .replace(/⇧/g, 'Shift');
+  if (locale === 'en') return out.replace(/\bFinder\b/g, 'File Explorer').replace(/\bTrash\b/g, 'Recycle Bin');
+  return out.replace(/ ?Finder ?/g, '文件资源管理器').replace(/废纸篓/g, '回收站');
+}
+
+/** 界面文字按哪个平台显示。进程启动时登记（主进程 index.ts、渲染端 lib/platform.ts）；没登记（单元测试）按 mac 原文。 */
+let textPlatform: Platform = 'darwin';
+export function setTextPlatform(p: Platform): void { textPlatform = p; }
+
 export function translate(locale: Locale, key: string, params?: TParams): string {
   const hit = locale === 'en' && Object.prototype.hasOwnProperty.call(EN, key) ? EN[key] : undefined;
-  const text = hit ?? key.replace(/\|[^|{}]+$/, '');
+  const text = platformText(hit ?? key.replace(/\|[^|{}]+$/, ''), locale, textPlatform);
   if (!params) return text;
   return text.replace(/\{(\w+)\}/g, (all, name: string) => (Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : all));
 }

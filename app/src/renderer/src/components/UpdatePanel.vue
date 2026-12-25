@@ -23,6 +23,8 @@ const errView = computed(() => {
   const e = err.value;
   if (!e) return null;
   if (e.errorKind === 'location') {
+    if (e.reason === 'win-setup') return { title: t('这一份 Sketch Canvas 不是用安装包装的'), text: t('自动更新只支持用安装包装好的 Sketch Canvas。请到发布页下载安装包装一次，以后就能自动更新。'), path: e.path, retry: false };
+    if (e.reason === 'win-dir') return { title: t('Sketch Canvas 所在的文件夹不能写入'), text: t('自动更新要改写 Sketch Canvas 的安装文件夹。请到发布页下载安装包，装到你自己能写入的位置，以后就能自动更新。'), path: e.path, retry: false };
     return e.reason === 'dmg'
       ? { title: t('Sketch Canvas 正在从磁盘映像里运行'), text: t('磁盘映像是只读的，没法替换。把 Sketch Canvas 拖进「应用程序」文件夹，从那里打开，以后就能自动更新。'), path: e.path, retry: false }
       : { title: t('Sketch Canvas 所在的文件夹不能写入'), text: t('自动更新要把旧的 Sketch Canvas 换掉。把它移到「应用程序」文件夹后再打开，以后就能自动更新；这次可以先手动下载安装。'), path: e.path, retry: false };

@@ -8,9 +8,9 @@ import type { ApiDoc } from './apidoc.js';
 
 export class SpecLoadError extends Error {}
 
-export function expandHome(p: string): string {
+export function expandHome(p: string, platform: string = process.platform): string {
   if (p === '~') return homedir();
-  if (p.startsWith('~/')) return join(homedir(), p.slice(2));
+  if (p.startsWith('~/') || (platform === 'win32' && p.startsWith('~\\'))) return join(homedir(), p.slice(2));
   return p;
 }
 
@@ -90,20 +90,23 @@ function present(p: string): boolean {
  * repo 下相对路径的安全解析：拒绝空路径、绝对路径、~、含 ..、以及符号链接逃出 repo 的路径。
  * 返回绝对路径；不合法返回 null。路径不存在时按最近的已存在上级检查（悬空的符号链接不放行）。
  */
-export function safeRepoPath(repo: string, rel: string): string | null {
+export function safeRepoPath(repo: string, rel: string, platform: string = process.platform): string | null {
   if (typeof rel !== 'string' || rel.trim() === '' || isAbsolute(rel) || rel.startsWith('~') || rel.includes('\0')) return null;
+  // Windows：盘符路径（含 C:x 这种盘符相对写法）、UNC、根开头的都不收
+  if (platform === 'win32' && /^([A-Za-z]:|[\\/])/.test(rel)) return null;
   const parts = rel.split(/[\\/]/);
   if (parts.includes('..')) return null;
   const base = resolve(expandHome(repo));
   const abs = resolve(base, rel);
-  if (abs !== base && !abs.startsWith(base + sep)) return null;
+  // base 是盘符根（C:\）时自己就带分隔符
+  if (abs !== base && !abs.startsWith(base.endsWith(sep) ? base : base + sep)) return null;
   if (!existsSync(base)) return abs;
   let at = abs;
   while (at !== base && !present(at)) at = dirname(at);
   try {
     const realBase = realpathSync(base);
     const real = realpathSync(at);
-    if (real !== realBase && !real.startsWith(realBase + sep)) return null;
+    if (real !== realBase && !real.startsWith(realBase.endsWith(sep) ? realBase : realBase + sep)) return null;
   } catch { return null; }
   return abs;
 }

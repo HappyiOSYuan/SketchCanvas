@@ -1,12 +1,16 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, win32 } from 'node:path';
 import { parse } from 'yaml';
 import type { RecentEntry } from '../shared/api';
+import { foldPath } from '../shared/paths';
 import { atomicWrite } from './atomic';
 import { inboxFiles } from './create';
 import { t } from './i18n';
 
 export const MAX_RECENT = 30;
+
+/** 比较用：解析成绝对路径；win32 不分大小写和斜杠方向 */
+const pathKey = (p: string, platform: string = process.platform) => foldPath((platform === 'win32' ? win32 : posix).resolve(p), platform);
 
 export function readRecent(file: string): RecentEntry[] {
   try {
@@ -33,11 +37,12 @@ export function readRecent(file: string): RecentEntry[] {
 export function addRecent(file: string, entry: RecentEntry): RecentEntry[] {
   const { exists: _e, pendingSplit: _p, prefix: _x, codeDir: _c, ...clean } = entry;
   const old = readRecent(file);
-  const prev = old.find((e) => e.path === entry.path);
+  const key = pathKey(entry.path);
+  const prev = old.find((e) => pathKey(e.path) === key);
   const batch = clean.batch ?? prev?.batch;
   const batchPage = clean.batch ? clean.batchPage : prev?.batchPage;
   const next: RecentEntry = batch ? { ...clean, batch, ...(batchPage ? { batchPage } : {}) } : clean;
-  const list = [next, ...old.filter((e) => e.path !== entry.path)].slice(0, MAX_RECENT);
+  const list = [next, ...old.filter((e) => pathKey(e.path) !== key)].slice(0, MAX_RECENT);
   mkdirSync(dirname(file), { recursive: true });
   atomicWrite(file, JSON.stringify(list, null, 2));
   return list;
@@ -70,17 +75,19 @@ export function listRecent(file: string): RecentEntry[] {
 
 /** 从最近列表移除一条（文件夹不动）；返回新列表并写盘。 */
 export function removeRecent(file: string, dir: string): RecentEntry[] {
-  const list = readRecent(file).filter((e) => resolve(e.path) !== resolve(dir));
+  const list = readRecent(file).filter((e) => pathKey(e.path) !== pathKey(dir));
   mkdirSync(dirname(file), { recursive: true });
   atomicWrite(file, JSON.stringify(list, null, 2));
   return list;
 }
 
-/** 删除需求包前的安全检查（主进程用，不信任渲染进程）：在最近列表里、有 spec.yaml、不是家目录或根目录。 */
-export function checkTrashable(dir: string, list: RecentEntry[], home: string): { ok: true } | { ok: false; message: string } {
-  const d = resolve(dir);
-  if (d === '/' || d === resolve(home)) return { ok: false, message: t('不能删除家目录或根目录') };
-  if (!list.some((e) => resolve(e.path) === d)) return { ok: false, message: t('这个文件夹不在最近列表里，不能删除') };
+/** 删除需求包前的安全检查（主进程用，不信任渲染进程）：在最近列表里、有 spec.yaml、不是家目录或根目录（含任何盘符根目录）。 */
+export function checkTrashable(dir: string, list: RecentEntry[], home: string, platform: string = process.platform): { ok: true } | { ok: false; message: string } {
+  const path = platform === 'win32' ? win32 : posix;
+  const d = path.resolve(dir);
+  const key = pathKey(dir, platform);
+  if (path.parse(d).root === d || key === pathKey(home, platform)) return { ok: false, message: t('不能删除家目录或根目录') };
+  if (!list.some((e) => pathKey(e.path, platform) === key)) return { ok: false, message: t('这个文件夹不在最近列表里，不能删除') };
   if (!existsSync(join(d, 'spec.yaml'))) return { ok: false, message: t('这个文件夹里没有 spec.yaml，不像需求包，不能删除') };
   return { ok: true };
 }

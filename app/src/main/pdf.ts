@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { jsRenderPdf } from './engine/pdf';
+import { useJsEngine } from './engine/select';
 
 /** 一次最多渲染这么多页（每页都会走一遍拆图浮层） */
 export const PDF_MAX_PAGES = 20;
@@ -33,6 +35,7 @@ export const isPdf = (b: Uint8Array) => b.length > 5 && b[0] === 0x25 && b[1] ==
  * total 是 PDF 总页数，可能大于 pages.length（超过 PDF_MAX_PAGES 的不渲染）。
  */
 export function renderPdf(pdf: string | Uint8Array, deps: { binary: string }): Promise<PdfPages | null> {
+  if (useJsEngine()) return jsRenderPdf(pdf, PDF_MAX_PAGES);
   if (!existsSync(deps.binary)) return Promise.resolve(null);
   let tmp: string;
   let file: string;

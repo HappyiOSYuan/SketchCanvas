@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { baseName } from '../../../shared/paths';
 import { t } from '../lib/i18n';
 import { computed, onMounted, ref } from 'vue';
 import { growHooks } from '../lib/growFrom';
@@ -9,8 +10,7 @@ const modalGrow = growHooks({ target: '.modal', allowMenu: true });
 const okBtn = ref<HTMLButtonElement | null>(null);
 onMounted(() => okBtn.value?.focus());
 const d = computed(() => store.ui.apiDocDiff);
-const base = (p: string) => p.split('/').filter(Boolean).pop() ?? p;
-const title = computed(() => (d.value ? t('接口文档换版：{old} → {next}', { old: d.value.oldSource ? base(d.value.oldSource) : t('上一版'), next: base(d.value.newSource) }) : ''));
+const title = computed(() => (d.value ? t('接口文档换版：{old} → {next}', { old: d.value.oldSource ? baseName(d.value.oldSource) : t('上一版'), next: baseName(d.value.newSource) }) : ''));
 const groups = computed(() => groupChanges(d.value?.changes ?? []));
 const busy = ref(false);
 
@@ -28,7 +28,7 @@ async function ok() {
   try {
     await applyApiDoc(cur.mode, cur.newSource);
     close();
-    flash(cur.mode === 'replace' ? t('已换成 {name}，请按变化清单检查受影响的页面', { name: base(cur.newSource) }) : t('已确认这一版接口文档'));
+    flash(cur.mode === 'replace' ? t('已换成 {name}，请按变化清单检查受影响的页面', { name: baseName(cur.newSource) }) : t('已确认这一版接口文档'));
   } finally { busy.value = false; }
 }
 </script>

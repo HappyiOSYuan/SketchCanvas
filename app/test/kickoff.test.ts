@@ -1,3 +1,4 @@
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { decideExternal } from '../src/renderer/src/lib/externalChange';
 import { repoRoot, skillPathOf } from '../src/main/skillHome';
@@ -12,11 +13,11 @@ describe('开工指令文本', () => {
     expect(t).not.toContain('\n');
   });
   it('skill 路径来源：开发 = 仓库目录；打包 = SKETCH_CANVAS_HOME，没有就 ~/Documents/SketchCanvas', () => {
-    expect(repoRoot({ packaged: false, appPath: '/r/SketchCanvas/app', env: { SKETCH_CANVAS_HOME: '/x' }, home })).toBe('/r/SketchCanvas');
+    expect(repoRoot({ packaged: false, appPath: '/r/SketchCanvas/app', env: { SKETCH_CANVAS_HOME: '/x' }, home })).toBe(resolve('/r/SketchCanvas'));
     expect(repoRoot({ packaged: true, appPath: '/Applications/x', env: { SKETCH_CANVAS_HOME: '/x/sc' }, home })).toBe('/x/sc');
-    expect(repoRoot({ packaged: true, appPath: '/Applications/x', env: {}, home })).toBe('/Users/me/Documents/SketchCanvas');
-    expect(repoRoot({ packaged: true, appPath: '/Applications/x', env: { SKETCH_CANVAS_HOME: ' ' }, home })).toBe('/Users/me/Documents/SketchCanvas');
-    expect(skillPathOf('/x/sc')).toBe('/x/sc/skill/SKILL.md');
+    expect(repoRoot({ packaged: true, appPath: '/Applications/x', env: {}, home })).toBe(join(home, 'Documents', 'SketchCanvas'));
+    expect(repoRoot({ packaged: true, appPath: '/Applications/x', env: { SKETCH_CANVAS_HOME: ' ' }, home })).toBe(join(home, 'Documents', 'SketchCanvas'));
+    expect(skillPathOf('/x/sc')).toBe(join('/x/sc', 'skill', 'SKILL.md'));
   });
 });
 

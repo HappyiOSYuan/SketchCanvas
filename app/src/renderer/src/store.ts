@@ -23,6 +23,7 @@ import {
   ID_RE, blankScreen, isPlaceholderId, pageIdFromClass, addAttachmentPatches, addLinkPatches, addOverviewPatches, removeAttachmentPatches, addScreenPatches, appendTo, confirmAllPatches, delPath, removeIndices, removeLinkPatches, removeScreenInfo, removeScreenPatches,
   renameScreenPatches, replaceLinkPatches, clearVariantPatches, isVariant, removalGroup, setVariantPatches, variantIdFor, variantIdsOf, screenDel, screenIndex, screenSet, setPath, uniqueId,
 } from './lib/specEdit';
+import { badFileName, baseName } from '../../shared/paths';
 import type { YamlPath } from '../../main/saveSpec';
 
 type View = 'start' | 'canvas' | 'error';
@@ -230,7 +231,6 @@ export async function loadApiDoc(): Promise<void> {
 }
 
 const API_DOC_PATH = ['module', 'sources', 'api_doc'];
-const baseName = (p: string) => p.split('/').filter(Boolean).pop() ?? p;
 
 /** 「更换 / 选择接口文档」：选文件 → 先对比 → 没变化直接换，有变化弹确认窗。 */
 export async function chooseApiDoc(): Promise<void> {
@@ -816,7 +816,7 @@ export function setNoteSkip(i: number, skip: { kind: 'out_of_scope' | 'backgroun
 export function createExistingPageForCode(code: string): string | null {
   if (!store.pkg) return null;
   const used = screenIds.value;
-  const id = ID_RE.test(code) && !used.includes(code) ? code : uniqueId(used, 'Page');
+  const id = ID_RE.test(code) && !badFileName(code) && !used.includes(code) ? code : uniqueId(used, 'Page');
   const ex = screenIds.value.flatMap((x) => (store.positions[x] ? [store.positions[x]] : []));
   const at = ex.length ? { x: Math.max(...ex.map((p) => p.x)) + PAGE_W + 160, y: Math.min(...ex.map((p) => p.y)) } : { x: 0, y: 0 };
   const s = { ...blankScreen(id), code, existing: { file: '', class: '', change: 'modify' as const } };
@@ -872,6 +872,7 @@ export async function renameScreen(oldId: string, rawNext: string): Promise<stri
   const next = rawNext.trim();
   if (next === oldId) return null;
   if (!ID_RE.test(next)) return t('id 只能含字母、数字、下划线，且以字母开头（类名 = GF + 前缀 + id）');
+  if (badFileName(next)) return t('{id} 是 Windows 的保留名，不能做页面 id', { id: next });
   if (screenIds.value.includes(next)) return t('已经有叫 {id} 的页面', { id: next });
   const pkg = store.pkg;
   const s = screenById(oldId);

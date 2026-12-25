@@ -134,7 +134,7 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
   animation-play-state: v-bind("frozen ? 'paused' : 'running'");
 }
 .word {
-  font: 600 22px/1 -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  font: 600 22px/1 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
   letter-spacing: 0.04em;
   color: #fff;
   opacity: 0;

@@ -20,3 +20,6 @@ spec-core/report.md
 # 内部协作约定（含公司工程边界）
 AGENTS.md
 docs/images/splash-src/splash.html
+app/resources/ocr/*.onnx
+app/resources/ocr/*.yml
+app/resources/ocr/*.part

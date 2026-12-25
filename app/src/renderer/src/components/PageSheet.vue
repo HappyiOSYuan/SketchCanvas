@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { clipboardPng } from '../lib/clipboardImage';
 import { t } from '../lib/i18n';
 import { growHooks } from '../lib/growFrom';
 const viewerGrow = growHooks({ target: '.viewer-img' });
@@ -88,9 +89,9 @@ const viewerAt = ref<number | null>(null);
 async function pasteAttachment() {
   const s = screen.value;
   if (!s) return;
-  const png = await window.sa.readClipboardImage();
-  if (!png) { store.toast = t('剪贴板里没有图片'); return; }
-  await addAttachment(s.id, png);
+  const r = await clipboardPng();
+  if ('error' in r) { store.toast = r.error; return; }
+  await addAttachment(s.id, r.png);
 }
 const codeVal = computed(() => (typeof screen.value?.code === 'string' ? screen.value.code : ''));
 const codeDup = computed(() => {
@@ -199,9 +200,9 @@ async function onFile(e: Event) {
 }
 async function pasteReplace() {
   if (!screen.value) return;
-  const png = await window.sa.readClipboardImage();
-  if (!png) { store.toast = t('剪贴板里没有图片'); return; }
-  await replaceDraft(screen.value.id, png);
+  const r = await clipboardPng();
+  if ('error' in r) { store.toast = r.error; return; }
+  await replaceDraft(screen.value.id, r.png);
 }
 function pickDir(rel: string) {
   picking.value = false;

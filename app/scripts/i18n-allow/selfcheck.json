@@ -1,0 +1,3 @@
+[
+  { "file": "src/main/selfcheck.ts", "text": "*", "reason": "引擎自检现场画的测试图和 PDF 内容，不是界面文字" }
+]

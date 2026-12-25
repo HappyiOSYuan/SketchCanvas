@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, extname, resolve, sep } from 'node:path';
+import { dirname, extname, relative, resolve, sep } from 'node:path';
+import { badFileName, splitPath } from '../shared/paths';
 
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 
@@ -14,9 +15,14 @@ export function draftAbs(pkgDir: string, rel: string): string | null {
   return abs;
 }
 
+/** 要新建的文件：每一段名字都得是 Windows 上也建得出来的（已经存在的照常读写） */
+function newNameOk(pkgDir: string, abs: string): boolean {
+  return existsSync(abs) || !splitPath(relative(resolve(pkgDir), abs)).some(badFileName);
+}
+
 export function writeDraftFile(pkgDir: string, rel: string, data: Uint8Array): boolean {
   const abs = draftAbs(pkgDir, rel);
-  if (!abs) return false;
+  if (!abs || !newNameOk(pkgDir, abs)) return false;
   try {
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, data);
@@ -30,7 +36,7 @@ export function writeDraftFile(pkgDir: string, rel: string, data: Uint8Array): b
 export function renameDraftFile(pkgDir: string, from: string, to: string): boolean {
   const a = draftAbs(pkgDir, from);
   const b = draftAbs(pkgDir, to);
-  if (!a || !b || !existsSync(a) || existsSync(b)) return false;
+  if (!a || !b || !existsSync(a) || existsSync(b) || !newNameOk(pkgDir, b)) return false;
   try {
     mkdirSync(dirname(b), { recursive: true });
     renameSync(a, b);

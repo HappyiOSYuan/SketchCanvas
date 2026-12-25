@@ -91,7 +91,7 @@ test('escapes CLI：两个包（一个有文件一个没有）输出汇总且不
   mkdirSync(join(root, 'p1'));
   mkdirSync(join(root, 'p2'));
   writeFileSync(join(root, 'p1/escapes.yaml'), GOOD);
-  const r = spawnSync('npx', ['tsx', 'src/escapes-cli.ts', join(root, 'p1'), join(root, 'p2')], { cwd, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['--import', 'tsx', 'src/escapes-cli.ts', join(root, 'p1'), join(root, 'p2')], { cwd, encoding: 'utf8' });
   assert.equal(r.status, 0);
   assert.match(r.stdout, /共 3 条/);
   assert.match(r.stdout, /\| verify \| 2 \|/);

@@ -4,18 +4,23 @@ artifactName: Sketch-Canvas-${version}-${arch}.${ext}
 directories:
   output: dist
   buildResources: build
-files:
-  - out/**
-  - package.json
-  - "!**/*.map"
-  - "!**/test/**"
-  - "!**/*.test.*"
-extraResources:
-  - from: resources/navtitle
-    to: navtitle
-  - from: resources/pdfpages
-    to: pdfpages
+# 打包内容（files）按平台各写一份完整的：平台级 files 只写排除项时，electron-builder 会把整个工程目录都打进去
+asarUnpack:
+  - "**/node_modules/onnxruntime-node/bin/**"
 mac:
+  extraResources:
+    - from: resources/navtitle
+      to: navtitle
+    - from: resources/pdfpages
+      to: pdfpages
+  # mac 用系统自带的 Vision / PDFKit：Windows 的识别、PDF 引擎连同它们的依赖不进包
+  files:
+    - out/**
+    - package.json
+    - "!**/*.map"
+    - "!**/test/**"
+    - "!**/*.test.*"
+    - "!**/node_modules/{onnxruntime-node,onnxruntime-common,@embedpdf,adm-zip,global-agent,matcher,serialize-error,type-fest,escape-string-regexp,globalthis,define-properties,define-data-property,es-define-property,es-errors,gopd,has-property-descriptors,object-keys,semver}{,/**/*}"
   target:
     - target: dmg
       arch: [universal]
@@ -28,7 +33,42 @@ mac:
   identity: "-" # 临时签名（ad-hoc）：Apple 芯片要求代码至少有签名；没有开发者证书，下载后仍需右键打开一次
   hardenedRuntime: false # 临时签名配 hardened runtime 会因库校验启动失败；正式签名公证时再打开
   category: public.app-category.developer-tools
-# 只为生成 latest-mac.yml（自动更新读它）和定下仓库；打包命令一律带 --publish never，不从这里发版
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  artifactName: Sketch-Canvas-${version}-win-x64-setup.${ext}
+  extraResources:
+    - from: resources/ocr
+      to: ocr
+  # onnxruntime.dll 要的 VC++ 运行库，放在 exe 同级（scripts/prepare-win-runtime.mjs 复制进来的）
+  extraFiles:
+    - from: build/win-runtime
+      to: .
+      filter: ["*.dll"]
+  files:
+    - out/**
+    - package.json
+    - "!**/*.map"
+    - "!**/test/**"
+    - "!**/*.test.*"
+    # 识别引擎只带 win32/x64 的二进制；安装期才用到的依赖不带
+    - "!**/node_modules/onnxruntime-node/bin/napi-v*/{darwin,linux}{,/**/*}"
+    - "!**/node_modules/onnxruntime-node/bin/napi-v*/win32/arm64{,/**/*}"
+    - "!**/node_modules/{adm-zip,global-agent,matcher,serialize-error,type-fest,escape-string-regexp,globalthis,define-properties,define-data-property,es-define-property,es-errors,gopd,has-property-descriptors,object-keys,semver}{,/**/*}"
+    # 识别只用 CPU
+    - "!**/node_modules/onnxruntime-node/bin/napi-v*/win32/x64/{DirectML,dxcompiler}.dll"
+# 按当前用户安装、可选目录；卸载程序名（Uninstall Sketch Canvas.exe）是应用内更新判断安装版的依据
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Sketch Canvas
+  include: build/installer.nsh
+# 只为生成 latest-mac.yml / latest.yml（自动更新读它）和定下仓库；打包命令一律带 --publish never，不从这里发版
 publish:
   provider: github
   owner: HappyiOSYuan

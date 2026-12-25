@@ -48,7 +48,7 @@ describe('版本与 yml', () => {
 describe('发布信息', () => {
   const asset = (name: string) => ({ name, browser_download_url: `https://github.com/x/${name}` });
   const full: ReleaseInfo = { tag_name: 'v1.7.0', body: '说明', published_at: '2026-12-22T09:00:00Z', assets: ['latest-mac.yml', 'Sketch-Canvas-1.7.0-universal.zip', 'Sketch-Canvas-1.7.0-universal.dmg'].map(asset) };
-  const run = (rel: ReleaseInfo, current: string, yml = YML) => resolveRelease(rel, current, (a) => a.browser_download_url ?? '', async () => yml);
+  const run = (rel: ReleaseInfo, current: string, yml = YML) => resolveRelease(rel, current, (a) => a.browser_download_url ?? '', async () => yml, 'darwin');
 
   it('旧发布没有 latest-mac.yml：不比当前新就是「已是最新」，不取任何文件', async () => {
     const never = async () => { throw new Error('不该下载'); };
@@ -90,7 +90,7 @@ it('sha512 与 electron-builder 的 base64 一致；plist 与废纸篓里的名�
   expect(trashName('1.6.0', (n) => n === 'Sketch Canvas 1.6.0.app', new Date(2026, 11, 22, 9, 5, 7))).toBe('Sketch Canvas 1.6.0 20261222-090507.app');
 });
 
-it('能不能原地替换', () => {
+it.skipIf(process.platform === 'win32')('能不能原地替换', () => {
   const yes = () => true;
   expect(appBundleFromExe('/Applications/Sketch Canvas.app/Contents/MacOS/Sketch Canvas')).toBe('/Applications/Sketch Canvas.app');
   expect(appBundleFromExe('/usr/bin/node')).toBeNull();
@@ -134,7 +134,7 @@ describe('退出意图', () => {
   });
 });
 
-describe('安装脚本（假 .app，路径带空格、中文和单引号）', () => {
+describe.skipIf(process.platform === 'win32')('安装脚本（假 .app，路径带空格、中文和单引号）', () => {
   let root: string;
   let oldApp: string;
   let newApp: string;

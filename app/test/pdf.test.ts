@@ -45,7 +45,8 @@ describe('pdf', () => {
     expect(isPdf(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0]))).toBe(false);
   });
 
-  it('工具不存在 → null', async () => {
+  // win32 上换成 engine/，不看 binary（见 engine.test.ts）
+  it.skipIf(process.platform === 'win32')('工具不存在 → null', async () => {
     expect(await renderPdf(tinyPdf(1), { binary: '/nonexistent/pdfpages' })).toBeNull();
   });
 

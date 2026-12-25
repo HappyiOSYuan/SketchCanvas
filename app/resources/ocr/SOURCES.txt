@@ -1,0 +1,7 @@
+Windows 版文字识别 / PDF 渲染用到的第三方内容
+- PP-OCRv6 small 检测、识别模型（det.onnx / rec.onnx / rec.yml）：PaddlePaddle，Apache-2.0（LICENSE-PP-OCR.txt）
+  https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx  提交 28fe5895c24fd108c19eb3e8479f4ab385fbfc62
+  https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx  提交 b8f84f0b80c529de40b4fbb3544b84fa7233a513
+- ONNX Runtime 1.31.1（onnxruntime-node）：MIT（LICENSE-onnxruntime.txt、NOTICES-onnxruntime.txt）
+- PDFium WebAssembly（@embedpdf/pdfium 2.15.1）：封装 MIT，PDFium 为 BSD / Apache-2.0（LICENSE-pdfium.txt、NOTICES-pdfium.txt）
+以上许可均可与本项目的 AGPL-3.0 一起分发。

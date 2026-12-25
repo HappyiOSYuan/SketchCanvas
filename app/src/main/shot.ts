@@ -35,7 +35,8 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
   const bundles = join(outDir, 'shot-bundles');
   rmSync(bundles, { recursive: true, force: true });
   mkdirSync(bundles, { recursive: true });
-  const example = join(app.getAppPath(), '..', 'examples', 'demo');
+  // 安装版里没有 examples：冒烟测试用 SA_SHOT_EXAMPLE 指到仓库里的示例包
+  const example = process.env['SA_SHOT_EXAMPLE'] ?? join(app.getAppPath(), '..', 'examples', 'demo');
   const r = openPackage(example, true);
   if (r.ok) {
     const pages = Array.isArray(r.data.spec.screens) ? r.data.spec.screens.length : 0;

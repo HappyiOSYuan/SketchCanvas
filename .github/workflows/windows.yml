@@ -1,0 +1,114 @@
+# Windows 版：测试、打安装包、静默安装后冒烟。只产出构建物，不发布版本。
+name: windows
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: |
+          npm ci --prefix spec-core
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci --prefix app
+      - name: Test spec-core
+        working-directory: spec-core
+        run: npm test
+      - name: Fetch OCR models
+        working-directory: app
+        run: npm run fetch:ocr
+      - name: Test app
+        working-directory: app
+        run: npm test
+      - name: Typecheck
+        working-directory: app
+        run: npm run typecheck
+      - name: Build installer
+        working-directory: app
+        run: npm run dist:win
+      - name: Check installer and update info
+        working-directory: app/dist
+        run: |
+          $setup = Get-ChildItem Sketch-Canvas-*-win-x64-setup.exe
+          if (-not $setup) { throw 'setup exe missing' }
+          if (-not (Select-String -Path latest.yml -SimpleMatch $setup.Name)) { throw "latest.yml does not list $($setup.Name)" }
+
+      - name: Silent install and smoke test
+        run: |
+          $setup = (Get-Item app\dist\Sketch-Canvas-*-win-x64-setup.exe).FullName
+          Start-Process -FilePath $setup -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Sketch Canvas.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'installed app not found' }
+          # runner 自带 VC++ 运行库，跑得起来不说明问题：安装目录里五个 DLL 必须都在
+          $need = 'msvcp140.dll','msvcp140_1.dll','msvcp140_atomic_wait.dll','vcruntime140.dll','vcruntime140_1.dll'
+          $missing = $need | Where-Object { -not (Test-Path (Join-Path $exe.DirectoryName $_)) }
+          if ($missing) { throw "VC++ runtime missing next to the exe: $($missing -join ', ')" }
+          $unwanted = Get-ChildItem $exe.DirectoryName -Recurse -Include DirectML.dll,dxcompiler.dll
+          if ($unwanted) { throw "unexpected GPU libraries: $($unwanted.FullName -join ', ')" }
+          $env:SA_SHOT_EXAMPLE = "$env:GITHUB_WORKSPACE\examples\demo"
+          $env:SA_SHOT_DIR = "$env:RUNNER_TEMP\shots"
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--shot' -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\shot.log"
+          if (-not $p.WaitForExit(600000)) { $p.Kill($true); Get-Content "$env:RUNNER_TEMP\shot.log"; throw '--shot timed out' }
+          Get-Content "$env:RUNNER_TEMP\shot.log"
+          $pngs = Get-ChildItem "$env:SA_SHOT_DIR\*.png"
+          if ($pngs.Count -lt 10) { throw "only $($pngs.Count) screenshots" }
+          if ($pngs | Where-Object Length -lt 5000) { throw 'blank screenshot' }
+
+      - name: Install into a folder with spaces and Chinese, then update in place
+        run: |
+          $setup = (Get-Item app\dist\Sketch-Canvas-*-win-x64-setup.exe).FullName
+          $dir = "$env:RUNNER_TEMP\安装 目录\Sketch Canvas"
+          $exe = "$dir\Sketch Canvas.exe"
+          function Get-Running { Get-Process -Name 'Sketch Canvas' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir\*" } }
+          # /D= 必须放最后且不加引号
+          Start-Process -FilePath $setup -ArgumentList "/S /D=$dir" -Wait
+          if (-not (Test-Path $exe)) { throw 'not installed into the requested folder' }
+          if (-not (Test-Path "$dir\Uninstall Sketch Canvas.exe")) { throw 'uninstaller missing' }
+          # 用装好的程序识别一张中文图、渲染一个两页 PDF（顺带覆盖中文安装路径）
+          $out = "$env:RUNNER_TEMP\selfcheck.json"
+          $p = Start-Process -FilePath $exe -ArgumentList '--shot', "--selfcheck=$out" -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill($true); throw 'engine self check timed out' }
+          if (-not (Test-Path $out)) { throw 'engine self check wrote no result' }
+          Get-Content $out -Encoding utf8
+          if (-not (Get-Content $out -Raw -Encoding utf8 | ConvertFrom-Json).ok) { throw 'engine self check failed' }
+          Start-Process -FilePath $exe
+          Start-Sleep -Seconds 15
+          if (-not (Get-Running)) { throw 'app did not stay running' }
+          Get-Running | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          Start-Process -FilePath $setup -ArgumentList "--updated /S --force-run /D=$dir" -Wait
+          if (-not (Test-Path $exe)) { throw 'update did not keep the folder' }
+          $ok = $false
+          foreach ($i in 1..30) { if (Get-Running) { $ok = $true; break }; Start-Sleep -Seconds 1 }
+          if (-not $ok) { throw 'app did not reopen after update' }
+          Get-Running | Stop-Process -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            app/dist/Sketch-Canvas-*-win-x64-setup.exe
+            app/dist/Sketch-Canvas-*-win-x64-setup.exe.blockmap
+            app/dist/latest.yml
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshots
+          path: |
+            ${{ runner.temp }}/shots/*.png
+            ${{ runner.temp }}/selfcheck.json
+          if-no-files-found: warn
