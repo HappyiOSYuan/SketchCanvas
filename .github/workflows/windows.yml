@@ -28,18 +28,25 @@ jobs:
         working-directory: spec-core
         run: npm test
       - name: Fetch OCR models
+        if: ${{ !cancelled() }}
         working-directory: app
         run: npm run fetch:ocr
       - name: Test app
+        if: ${{ !cancelled() }}
         working-directory: app
         run: npm test
       - name: Typecheck
+        if: ${{ !cancelled() }}
         working-directory: app
         run: npm run typecheck
+      # 测试失败也继续打包和冒烟，一次看全问题；整个任务仍算失败
       - name: Build installer
+        id: pack
+        if: ${{ !cancelled() }}
         working-directory: app
         run: npm run dist:win
       - name: Check installer and update info
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         working-directory: app/dist
         run: |
           $setup = Get-ChildItem Sketch-Canvas-*-win-x64-setup.exe
@@ -47,6 +54,7 @@ jobs:
           if (-not (Select-String -Path latest.yml -SimpleMatch $setup.Name)) { throw "latest.yml does not list $($setup.Name)" }
 
       - name: Silent install and smoke test
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         run: |
           $setup = (Get-Item app\dist\Sketch-Canvas-*-win-x64-setup.exe).FullName
           Start-Process -FilePath $setup -ArgumentList '/S' -Wait
@@ -68,6 +76,7 @@ jobs:
           if ($pngs | Where-Object Length -lt 5000) { throw 'blank screenshot' }
 
       - name: Install into a folder with spaces and Chinese, then update in place
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         run: |
           $setup = (Get-Item app\dist\Sketch-Canvas-*-win-x64-setup.exe).FullName
           $dir = "$env:RUNNER_TEMP\安装 目录\Sketch Canvas"
@@ -97,6 +106,7 @@ jobs:
           Get-Running | Stop-Process -Force
 
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         with:
           name: windows-installer
           path: |
