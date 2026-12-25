@@ -181,6 +181,17 @@ describe('PDF 渲染（PDFium wasm）', () => {
     pdf.render(textPdf('A'), 1, (n) => notes.push(n));
     expect(notes.join('\n')).toMatch(/page 1: rendered \d+x\d+/);
   });
+
+  it('安装路径含中文时也能加载和渲染', async () => {
+    const argv1 = process.argv[1];
+    process.argv[1] = 'C:\\Users\\张三\\草图画布\\engine.js';
+    try {
+      const pdf = await loadPdfEngine();
+      expect(pdf.render(textPdf('Order Detail'), 1)!.pages).toHaveLength(1);
+    } finally {
+      process.argv[1] = argv1;
+    }
+  });
 });
 
 const models = join(__dirname, '..', 'resources', 'ocr');

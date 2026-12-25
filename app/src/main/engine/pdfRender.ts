@@ -52,7 +52,9 @@ const FLAG_RGBA = 0x10; // FPDF_REVERSE_BYTE_ORDER
 export async function loadPdfEngine(): Promise<PdfEngine> {
   const { init } = await import('@embedpdf/pdfium');
   const wasm = readFileSync(require.resolve('@embedpdf/pdfium/pdfium.wasm'));
-  const m = await init({ wasmBinary: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) as ArrayBuffer });
+  // thisProgram 默认取 process.argv[1]（安装路径）并写进 wasm 的环境变量，含中文会触发断言崩溃，这里固定为 ASCII
+  const overrides = { wasmBinary: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) as ArrayBuffer, thisProgram: 'pdfium' };
+  const m = await init(overrides);
   m.PDFiumExt_Init();
   let note: Note = () => {};
   installSystemFonts(m, (text) => note(text));
