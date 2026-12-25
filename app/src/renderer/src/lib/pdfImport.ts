@@ -1,5 +1,7 @@
 import { reactive } from 'vue';
 import { t } from './i18n';
+import { badFileName, isWin32Rooted } from '../../../shared/paths';
+import { currentPlatform } from '../../../shared/platform';
 
 /** 多页 PDF 导入弹窗：每页可以导入当前需求包、新建一个需求包，或跳过。 */
 export type PdfTarget = 'skip' | 'current' | 'new';
@@ -84,7 +86,7 @@ export function rowStates(rows: PdfRow[], errs: string[]): RowState[] {
 export const PREFIX_RE = /^[A-Za-z][A-Za-z0-9]*$/;
 
 /** 出在模块名这一格的错（按当前语言的文字认） */
-export const isNameErr = (e: string) => [t('填模块名'), t('模块名不能含 / 或 \\'), t('模块名重复')].includes(e);
+export const isNameErr = (e: string) => [t('填模块名'), t('模块名不能含 / 或 \\'), t('模块名含 Windows 不允许的字符或保留名'), t('模块名重复')].includes(e);
 export const isPrefixErr = (e: string) => [t('填类名前缀'), t('前缀只能含字母和数字，以字母开头')].includes(e);
 export const isDirErr = (e: string) => [t('代码目录必须是 trunk 下的相对路径'), t('代码目录和别的页重复')].includes(e);
 
@@ -97,11 +99,12 @@ export function rowErrors(rows: PdfRow[]): string[] {
     const n = r.name.trim();
     if (!n) return t('填模块名');
     if (/[\\/]/.test(n)) return t('模块名不能含 / 或 \\');
+    if (badFileName(n)) return t('模块名含 Windows 不允许的字符或保留名');
     if (names.filter((x) => x === n).length > 1) return t('模块名重复');
     if (!r.prefix.trim()) return t('填类名前缀');
     if (!PREFIX_RE.test(r.prefix.trim())) return t('前缀只能含字母和数字，以字母开头');
     const d = rowDir(r);
-    if (!d.trim() || d.startsWith('/') || d.startsWith('~') || d.split(/[\\/]/).includes('..')) return t('代码目录必须是 trunk 下的相对路径');
+    if (!d.trim() || (currentPlatform() === 'win32' && isWin32Rooted(d)) || d.startsWith('/') || d.startsWith('~') || d.split(/[\\/]/).includes('..')) return t('代码目录必须是 trunk 下的相对路径');
     if (dirs.filter((x) => x === d).length > 1) return t('代码目录和别的页重复');
     return '';
   });

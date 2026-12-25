@@ -1,6 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import type { CanvasFile } from '../shared/api';
+import { foldPath } from '../shared/paths';
 import { atomicWrite } from './atomic';
 import { writeCanvas } from './canvas';
 import { t } from './i18n';
@@ -14,7 +15,8 @@ export type SaveCopyResult = { ok: true; dir: string } | { ok: false; message: s
 export function saveCopy(srcDir: string, destIn: string, canvas: CanvasFile, specText: string): SaveCopyResult {
   const src = resolve(srcDir);
   const dest = resolve(destIn);
-  if (dest === src || dest.startsWith(src + sep)) return { ok: false, message: t('副本不能放在原来的需求包文件夹里') };
+  const [from, to] = [foldPath(src), foldPath(dest)];
+  if (to === from || to.startsWith(from + foldPath(sep))) return { ok: false, message: t('副本不能放在原来的需求包文件夹里') };
   try {
     if (existsSync(join(dest, 'spec.yaml'))) return { ok: false, message: t('这个文件夹里已经有 spec.yaml，换一个空文件夹') };
     mkdirSync(dest, { recursive: true });

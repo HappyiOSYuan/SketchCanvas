@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import fc from 'fast-check';
 import { afterAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { buildSkeleton, checkRepo, enclosingTrunk, inboxFiles, yamlStr } from '../src/main/create';
+import { buildSkeleton, checkRepo, enclosingTrunk, inboxFiles, tildify, yamlStr } from '../src/main/create';
 import { commitSave, discardUnsaved, markInboxDone, renameTracked, resetPending, writeTracked } from '../src/main/pending';
 import { MAX_RECENT, addRecent, readRecent } from '../src/main/recent';
 import type { RecentEntry } from '../src/shared/api';
@@ -46,7 +46,8 @@ describe('建包属性', () => {
       const sub = join(trunk, ...(viaDocs ? ['ModuleDocs'] : []), ...segs);
       mkdirSync(sub, { recursive: true });
       expect(enclosingTrunk(sub)).toBe(trunk);
-      expect(checkRepo(sub)).toEqual({ state: 'inside', root: trunk });
+      // 界面显示和存下来的根目录走 tildify（win32 一律用 /）
+      expect(checkRepo(sub)).toEqual({ state: 'inside', root: tildify(trunk) });
       expect(checkRepo(trunk)).toEqual({ state: 'ok' });
     }), { ...cfg, numRuns: 40 });
   });

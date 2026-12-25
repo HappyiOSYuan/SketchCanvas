@@ -1,5 +1,6 @@
 /** 渲染端的 t()：读响应式 locale，模板和 computed 里切换语言后自动更新。 */
 import { ref, watch } from 'vue';
+import './platform';
 import { isLangPref, setLocaleSource, translate } from '../../../shared/i18n';
 import type { LangPref, LangState, Locale, TParams } from '../../../shared/i18n';
 

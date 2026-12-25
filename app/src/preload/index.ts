@@ -44,7 +44,7 @@ const api: SaApi = {
   revealInFinder: (p) => ipcRenderer.invoke('shell:reveal', p),
   openInEditor: (p) => ipcRenderer.invoke('shell:openInEditor', p),
   setDirty: (dirty, title) => ipcRenderer.invoke('win:setDirty', dirty, title),
-  setTrafficLights: (mode) => ipcRenderer.invoke('win:setTrafficLights', mode),
+  setTrafficLights: (mode, shade) => ipcRenderer.invoke('win:setTrafficLights', mode, shade),
   closeNow: () => ipcRenderer.invoke('win:closeNow'),
   closeAborted: () => ipcRenderer.invoke('win:closeAborted'),
   update: {

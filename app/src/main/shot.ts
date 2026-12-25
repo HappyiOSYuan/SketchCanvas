@@ -35,7 +35,8 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
   const bundles = join(outDir, 'shot-bundles');
   rmSync(bundles, { recursive: true, force: true });
   mkdirSync(bundles, { recursive: true });
-  const example = join(app.getAppPath(), '..', 'examples', 'demo');
+  // 安装版里没有 examples：冒烟测试用 SA_SHOT_EXAMPLE 指到仓库里的示例包
+  const example = process.env['SA_SHOT_EXAMPLE'] ?? join(app.getAppPath(), '..', 'examples', 'demo');
   const r = openPackage(example, true);
   if (r.ok) {
     const pages = Array.isArray(r.data.spec.screens) ? r.data.spec.screens.length : 0;
@@ -218,6 +219,9 @@ export async function runShots(deps: { createWindow: CreateWindow; recentFile: s
       await sleep(1000);
     } else await sleep(700);
     let img = await win.webContents.capturePage();
+    // 屏幕比要出的图小时窗口会被系统缩小，缩放后比例和大小都会走样：写进日志，看图时别当成界面问题
+    const [cw, ch] = win.getContentSize();
+    if (cw !== s.w || ch !== s.h) process.stdout.write(`窗口被缩小到 ${cw}x${ch}（要 ${s.w}x${s.h}）\n`);
     if (img.getSize().width !== s.w) img = img.resize({ width: s.w, height: s.h, quality: 'best' });
     const out = join(outDir, s.file);
     writeFileSync(out, img.toPNG());

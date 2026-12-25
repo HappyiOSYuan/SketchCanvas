@@ -1,6 +1,7 @@
 /**
- * 检查更新与自动更新（主进程，仅 macOS）。应用只有临时签名，用不了 Squirrel.Mac：
- * 自己下载发布页的通用包 zip，校验 sha512、解压、核对 bundle id 和版本，退出后由一段 sh 脚本换掉应用。
+ * 检查更新与自动更新（主进程）。应用只有临时签名（mac）/ 没有签名（Windows），自己做：
+ * macOS：下载发布页的通用包 zip，校验 sha512、解压、核对 bundle id 和版本，退出后由一段 sh 脚本换掉应用。
+ * Windows：下载 NSIS 安装包，校验大小和 sha512，退出时再校验一次后静默运行它。
  * 只访问 api.github.com / github.com / *.githubusercontent.com（测试时用 SKETCHCANVAS_UPDATE_FEED），请求不带任何用户信息。
  */
 import { BrowserWindow, app, ipcMain, shell } from 'electron';
@@ -8,7 +9,7 @@ import { execFile, spawn } from 'node:child_process';
 import { accessSync, chmodSync, constants, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { WriteStream } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DEFAULT_UPDATE_PREFS } from '../shared/updateTypes';
@@ -16,7 +17,7 @@ import type { UpdateInstallResult, UpdatePrefs, UpdateSnapshot, UpdateState } fr
 import { installAtQuit } from './closeIntent';
 import { t } from './i18n';
 import { readSettings, writeSettings } from './settings';
-import { UpdateError, appBundleFromExe, buildInstallScript, checkReplaceLocation, isNewer, plistString, resolveRelease, sanitizePrefs, sha512File, trashName } from './updateLogic';
+import { UpdateError, appBundleFromExe, buildInstallScript, checkReplaceLocation, checkWinLocation, fileMatchesSync, isNewer, launchWinInstaller, plistString, resolveRelease, sanitizePrefs, sha512File, trashName } from './updateLogic';
 import type { Lookup, ReleaseInfo } from './updateLogic';
 
 const execFileP = promisify(execFile);
@@ -128,12 +129,14 @@ class Updater {
   private lastCheckedAt = 0;
   private lastPush = 0;
   private dlBytes = 0;
-  /** 解压并校验过的新应用 */
+  /** 校验过的更新：mac 是解压出来的新应用，win32 是安装包 */
   private readyApp: string | null = null;
+  /** win32：安装包应有的内容（来自发布信息），运行前再核对 */
+  private readySum: { sha512: string; size: number } | null = null;
 
   readonly enabled: boolean;
 
-  constructor(private readonly settingsFile: string, isShot: boolean) {
+  constructor(private readonly settingsFile: string, isShot: boolean, private readonly platform: NodeJS.Platform) {
     this.enabled = !isShot && app.isPackaged;
     this.prefs = sanitizePrefs(readSettings(settingsFile)['update']);
   }
@@ -245,7 +248,7 @@ class Updater {
     } catch {
       throw new UpdateError('other', () => t('发布信息无法解析'));
     }
-    return resolveRelease(rel, app.getVersion(), (a) => (base ? new URL(encodeURIComponent(a.name), base).href : (a.browser_download_url ?? '')), fetchText);
+    return resolveRelease(rel, app.getVersion(), (a) => (base ? new URL(encodeURIComponent(a.name), base).href : (a.browser_download_url ?? '')), fetchText, this.platform);
   }
 
   // -- 下载 --
@@ -272,6 +275,22 @@ class Updater {
   }
 
   private location() {
+    if (this.platform === 'win32') {
+      return checkWinLocation(app.getPath('exe'), {
+        exists: existsSync,
+        // Windows 上 accessSync 不看 ACL，要真的写一个文件试试
+        canWrite: (dir) => {
+          const probe = join(dir, `.sketchcanvas-write-${process.pid}`);
+          try {
+            writeFileSync(probe, '');
+            rmSync(probe, { force: true });
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      }, { dirname: win32.dirname, join });
+    }
     return checkReplaceLocation(appBundleFromExe(app.getPath('exe')), (dir) => {
       try {
         accessSync(dir, constants.W_OK);
@@ -286,7 +305,8 @@ class Updater {
     const loc = this.location();
     if (loc.ok) return null;
     const exe = app.getPath('exe');
-    return new UpdateError('location', loc.reason, { reason: loc.code, path: appBundleFromExe(exe) ?? exe });
+    const path = this.platform === 'win32' ? win32.dirname(exe) : appBundleFromExe(exe) ?? exe;
+    return new UpdateError('location', loc.reason, { reason: loc.code, path });
   }
 
   private async fetchAndUnpack(found: Extract<Lookup, { kind: 'update' }>, signal: AbortSignal): Promise<void> {
@@ -297,7 +317,15 @@ class Updater {
     const unpacked = join(dir, 'unpacked');
     const marker = join(dir, '.verified');
     const newApp = join(unpacked, APP_NAME);
-    if (existsSync(marker) && (await this.checkBundle(newApp, version).then(() => true, () => false))) {
+    const isWin = this.platform === 'win32';
+    const installer = join(dir, basename(zip.url));
+    if (isWin) {
+      // 标记只说明下载完过；内容每次都对着发布信息重新算
+      if (existsSync(marker) && fileMatchesSync(installer, zip)) {
+        this.ready(installer, version, zip);
+        return;
+      }
+    } else if (existsSync(marker) && (await this.checkBundle(newApp, version).then(() => true, () => false))) {
       this.ready(newApp, version);
       return;
     }
@@ -318,9 +346,14 @@ class Updater {
       throw e;
     }
     renameSync(part, zipPath);
-    if ((await sha512File(zipPath)) !== zip.sha512) {
+    if ((isWin && zip.size > 0 && statSync(zipPath).size !== zip.size) || (await sha512File(zipPath)) !== zip.sha512) {
       rmSync(dir, { recursive: true, force: true });
       throw new UpdateError('verify', () => t('校验失败：下载的文件与发布的不一致，已删除，请重试'));
+    }
+    if (isWin) {
+      writeFileSync(marker, version);
+      this.ready(zipPath, version, zip);
+      return;
     }
     try {
       await execFileP('ditto', ['-x', '-k', zipPath, unpacked]);
@@ -334,13 +367,14 @@ class Updater {
     this.ready(newApp, version);
   }
 
-  private ready(newApp: string, version: string): void {
+  private ready(newApp: string, version: string, sum: { sha512: string; size: number } | null = null): void {
     // 解压期间点了「跳过这个版本」
     if (this.prefs.skippedVersion === version) {
       this.upToDate();
       return;
     }
     this.readyApp = newApp;
+    this.readySum = sum;
     this.set({ kind: 'ready', version });
   }
 
@@ -368,6 +402,14 @@ class Updater {
     if (this.state.kind !== 'ready') return { ok: false, message: t('没有已下载的更新') };
     if (this.installStarted) return { ok: true };
     const err = this.installBlocked();
+    // 点按钮时就核对一次，换过的文件在界面上说出来（退出时启动前还会再核对）
+    if (!err && this.platform === 'win32' && !fileMatchesSync(this.readyApp as string, this.readySum as { sha512: string; size: number })) {
+      const changed = new UpdateError('verify', () => t('校验失败：下载的文件与发布的不一致，已删除，请重试'));
+      const version = this.found?.version;
+      this.discardInstaller();
+      this.fail(changed, 'download', version);
+      return { ok: false, message: changed.text() };
+    }
     if (err) {
       // 临时目录里的更新包被清掉了：回到可下载
       if (this.found && !(this.readyApp && existsSync(this.readyApp))) this.set({ kind: 'available', version: this.found.version });
@@ -384,10 +426,40 @@ class Updater {
     this.installRequested = false;
   }
 
-  /** `will-quit` 时调：启动换应用的脚本（它等本进程退出后才动手） */
+  /** 和发布的对不上的安装包不留 */
+  private discardInstaller(): void {
+    try {
+      if (this.readyApp) rmSync(dirname(this.readyApp), { recursive: true, force: true });
+    } catch {
+      /* 删不掉也不会运行它 */
+    }
+    this.readyApp = null;
+    this.readySum = null;
+  }
+
+  private installOnWindows(relaunch: boolean): void {
+    const sum = this.readySum as { sha512: string; size: number };
+    const result = launchWinInstaller(
+      { installer: this.readyApp as string, ...sum, installDir: win32.dirname(app.getPath('exe')), relaunch },
+      spawn,
+    );
+    if (result === 'started') {
+      this.installStarted = true;
+      return;
+    }
+    if (result === 'changed') this.discardInstaller();
+    // 点的是「重启并更新」：装不了也要把旧版开回来
+    if (relaunch) app.relaunch();
+  }
+
+  /** `will-quit` 时调。mac：启动换应用的脚本（它等本进程退出后才动手）；win32：启动安装包 */
   onQuit(): void {
     const how = installAtQuit({ requested: this.installRequested, started: this.installStarted, ready: this.state.kind === 'ready', onQuit: this.prefs.installOnQuit });
     if (!how || this.installBlocked()) return;
+    if (this.platform === 'win32') {
+      this.installOnWindows(how === 'relaunch');
+      return;
+    }
     const bundle = appBundleFromExe(app.getPath('exe')) as string;
     const newApp = this.readyApp as string;
     const trashDir = process.env['SKETCHCANVAS_UPDATE_TRASH'] || join(homedir(), '.Trash');
@@ -425,7 +497,14 @@ class Updater {
   private cleanOldDownloads(): void {
     const root = join(app.getPath('temp'), 'sketchcanvas-update');
     try {
-      for (const name of readdirSync(root)) if (!isNewer(name, app.getVersion())) rmSync(join(root, name), { recursive: true, force: true });
+      for (const name of readdirSync(root)) {
+        if (isNewer(name, app.getVersion())) continue;
+        try {
+          rmSync(join(root, name), { recursive: true, force: true });
+        } catch {
+          /* Windows：刚装完时安装包可能还在运行，下次再删 */
+        }
+      }
     } catch {
       /* 还没有这个目录 */
     }
@@ -434,8 +513,8 @@ class Updater {
 
 let updater: Updater | null = null;
 
-export function initUpdater(opts: { settingsFile: string; isShot: boolean }): void {
-  const u = new Updater(opts.settingsFile, opts.isShot);
+export function initUpdater(opts: { settingsFile: string; isShot: boolean; platform?: NodeJS.Platform }): void {
+  const u = new Updater(opts.settingsFile, opts.isShot, opts.platform ?? process.platform);
   updater = u;
   ipcMain.handle('update:get-state', () => u.snapshot());
   ipcMain.handle('update:check', () => u.check(false));

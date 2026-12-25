@@ -116,7 +116,7 @@ describe('checkRepo', () => {
     expect(checkRepo(join(trunk, 'nope')).state).toBe('missing');
     const r = checkRepo(join(trunk, 'Modules'));
     expect(r.state).toBe('inside');
-    expect(r.root && join(trunk).endsWith(r.root.replace(/^~/, ''))).toBe(true);
+    expect(r.root && join(trunk).replace(/\\/g, '/').endsWith(r.root.replace(/^~/, ''))).toBe(true);
     expect(checkRepo(trunk).state).toBe('ok');
   });
 });

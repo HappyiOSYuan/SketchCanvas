@@ -19,6 +19,7 @@ export default {
   '应用在磁盘映像或外接磁盘上，请先拖到「应用程序」文件夹': 'The app is on a disk image or external disk. Drag it to the Applications folder first',
   '应用被系统隔离运行，请先把它拖到「应用程序」文件夹再打开': 'macOS is running the app from a quarantined location. Drag it to the Applications folder, then open it again',
   '无法写入应用所在位置': 'Can’t write to the app’s location',
+  '这一份不是用安装包装的，没法自动更新': 'This copy wasn’t set up by the installer, so it can’t update itself',
   '更新包已不在，请重新下载': 'The update is no longer there. Download it again',
   '没有已下载的更新': 'No update has been downloaded',
   // 胶囊
@@ -38,6 +39,9 @@ export default {
   '磁盘映像是只读的，没法替换。把 Sketch Canvas 拖进「应用程序」文件夹，从那里打开，以后就能自动更新。': 'A disk image is read-only, so the app can’t be replaced. Drag Sketch Canvas to the Applications folder and open it from there to get automatic updates.',
   'Sketch Canvas 所在的文件夹不能写入': 'The folder containing Sketch Canvas isn’t writable',
   '自动更新要把旧的 Sketch Canvas 换掉。把它移到「应用程序」文件夹后再打开，以后就能自动更新；这次可以先手动下载安装。': 'Updating replaces the old app. Move it to the Applications folder and open it again to get automatic updates. For now, download and install manually.',
+  '这一份 Sketch Canvas 不是用安装包装的': 'This copy of Sketch Canvas wasn’t set up by the installer',
+  '自动更新只支持用安装包装好的 Sketch Canvas。请到发布页下载安装包装一次，以后就能自动更新。': 'Automatic updates work only for a copy set up by the installer. Download the installer from the release page and run it once to get automatic updates.',
+  '自动更新要改写 Sketch Canvas 的安装文件夹。请到发布页下载安装包，装到你自己能写入的位置，以后就能自动更新。': 'Updating rewrites the folder Sketch Canvas is installed in. Download the installer from the release page and install it somewhere you can write to, to get automatic updates.',
   '请点「下载安装包」到发布页手动下载安装。': 'Click Download Installer to get it from the release page and install it yourself.',
   '连不上 GitHub，没能检查更新': 'Couldn’t reach GitHub to check for updates',
   '连不上 GitHub，新版本没下载成功': 'Couldn’t reach GitHub, so the new version didn’t download',

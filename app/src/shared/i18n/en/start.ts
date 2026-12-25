@@ -248,4 +248,5 @@ export default {
   '从列表移除': 'Remove from List',
   '文件夹已不存在': 'The folder no longer exists',
   '删除需求包…': 'Delete Spec Package…',
+  '模块名含 Windows 不允许的字符或保留名': 'The module name has characters or a reserved name that Windows doesn’t allow',
 } as Record<string, string>;

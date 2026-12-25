@@ -89,7 +89,7 @@ const kickTitle = computed(() => {
       <button class="btn" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen"><Icon name="more-horizontal" />{{ t('更多') }}<Icon name="chevron-down" /></button>
       <Transition name="menu-pop">
         <div v-if="menuOpen" class="menu" @mouseleave="menuOpen = false">
-          <button @click="pick('apis')"><Icon name="file-text" />{{ t('接口与清单') }}<kbd>⌘.</kbd></button>
+          <button @click="pick('apis')"><Icon name="file-text" />{{ t('接口与清单') }}<kbd>{{ t('⌘.') }}</kbd></button>
           <button @click="pick('flows')"><Icon name="workflow" />{{ t('流程与决策') }}</button>
           <button data-test="menu-notes" @click="pick('notes')"><Icon name="file-text" />{{ t('说明条目') }}</button>
           <div class="menu-note">{{ t('可选：AI 会在写代码前问你、验收前自己补') }}</div>
@@ -97,7 +97,7 @@ const kickTitle = computed(() => {
           <button @click="pick('recheck')"><Icon name="refresh-cw" />{{ t('重新检查') }}</button>
           <button @click="pick('reveal')"><Icon name="folder-open" />{{ t('在 Finder 中显示') }}</button>
           <div class="menu-sep" />
-          <button data-test="menu-settings" @click="pick('settings')"><Icon name="settings" />{{ t('设置…') }}<kbd>⌘,</kbd></button>
+          <button data-test="menu-settings" @click="pick('settings')"><Icon name="settings" />{{ t('设置…') }}<kbd>{{ t('⌘,') }}</kbd></button>
         </div>
       </Transition>
     </div>

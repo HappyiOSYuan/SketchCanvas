@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import { buildCheckContext, checkSpec } from '../src/check.js';
 import { buildPlan, className, executionOrder } from '../src/plan.js';
+
+// 计划里的绝对路径按当前平台算（win32 带盘符、用 /）
+const abs = (p: string) => resolve(p).replaceAll('\\', '/');
 
 function spec(extraVariants: any[] = [], mainExtra: any = {}): any {
   return {
@@ -79,7 +83,7 @@ test('plan：展示页不进骨架 / 类名 / screens，类名 = 主页面；有
   assert.ok(planMd.includes('## 2b. 多种展示'));
   const md = screens.ScanResult;
   assert.ok(md.includes('## 多种展示'));
-  assert.ok(md.includes('- ScanResultNotAvailable：接口返回 code=notAvailable，图 /pkg/drafts/Page9.png'));
+  assert.ok(md.includes(`- ScanResultNotAvailable：接口返回 code=notAvailable，图 ${abs('/pkg/drafts/Page9.png')}`));
   assert.ok(md.includes('进入：来自 A｜触发：扫码（不可领）'));
   assert.ok(md.includes('在这种展示下的出线：触发：点返回'));
   assert.ok(md.includes('以展示「ScanResultNotAvailable」出现'));

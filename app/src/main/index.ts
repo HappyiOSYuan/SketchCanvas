@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, watch } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -6,7 +7,12 @@ import { pathToFileURL } from 'node:url';
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, nativeImage, net, protocol, shell } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { DRAFT_SCHEME } from '../shared/api';
-import { isLangPref, resolveLocale } from '../shared/i18n';
+import { isLangPref, resolveLocale, setTextPlatform } from '../shared/i18n';
+import { foldPath } from '../shared/paths';
+import { titleBarOverlayFor } from '../shared/platform';
+import type { ChromeMode, ChromeShade } from '../shared/platform';
+import type { ClipboardFileImage } from '../shared/api';
+import { foreignImage, parseFileNameW, uiPlatformOf } from './winShell';
 import type { LangPref, LangState } from '../shared/i18n';
 import type { CanvasFile, CreateArgs, MenuAction, SaveResult } from '../shared/api';
 import { writeCanvas } from './canvas';
@@ -27,10 +33,17 @@ import { atomicWrite } from './atomic';
 import { addRecent, checkTrashable, listRecent, readRecent, removeRecent } from './recent';
 import { forgetPending } from './pending';
 import { runShots } from './shot';
+import { runSelfCheck } from './selfcheck';
 import { listTrunkDirs, listTrunkFiles, listTrunkPickDirs, readTrunkClasses } from './trunkTree';
 
 const isShot = process.argv.includes('--shot');
 if (isShot) app.setPath('userData', mkdtempSync(join(tmpdir(), 'sa-shot-')));
+const isWin = process.platform === 'win32';
+const isMac = process.platform === 'darwin';
+/** 界面（文字、布局、菜单）按哪个平台；系统调用一律看 process.platform */
+const uiPlatform = uiPlatformOf(process.argv, isShot, process.platform);
+setTextPlatform(uiPlatform);
+if (isWin) app.setAppUserModelId('local.sketchcanvas.app');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: DRAFT_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -113,8 +126,9 @@ export function createWindow(opts: { width?: number; height?: number; show?: boo
     title: 'Sketch Canvas',
     ...(app.isPackaged ? {} : { icon: join(__dirname, '../../build/icon.png') }),
     backgroundColor: opts.query?.['splash'] === '1' ? '#0A57C2' : '#F7F7F5',
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: TRAFFIC_DEFAULT,
+    ...(isWin
+      ? { titleBarStyle: 'hidden' as const, titleBarOverlay: titleBarOverlayFor('default'), ...(app.isPackaged ? {} : { icon: join(__dirname, '../../build/icon.ico') }) }
+      : { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: TRAFFIC_DEFAULT }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -130,7 +144,12 @@ export function createWindow(opts: { width?: number; height?: number; show?: boo
   });
   win.webContents.on('will-navigate', (e, url) => { if (url !== win.webContents.getURL()) e.preventDefault(); });
   const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
-  const query = { lang: getLocale(), langPref, ...opts.query };
+  const query = {
+    lang: getLocale(), langPref, platform: uiPlatform,
+    // 在非 Windows 上出 win 布局的截图时画一个占位代替系统按钮
+    ...(uiPlatform === 'win32' && !isWin ? { captionStub: '1' } : {}),
+    ...opts.query,
+  };
   if (!app.isPackaged && rendererUrl) {
     const u = new URL(rendererUrl);
     for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
@@ -146,6 +165,7 @@ export function createWindow(opts: { width?: number; height?: number; show?: boo
       e.preventDefault();
       const r = dialog.showMessageBoxSync(win, {
         type: 'warning',
+        noLink: true,
         message: t('画布有未保存的修改'),
         detail: t('关闭前要保存吗？'),
         buttons: [t('保存'), t('不保存'), t('取消')],
@@ -175,6 +195,9 @@ function send(action: MenuAction) {
 }
 
 function buildMenu() {
+  const win32 = uiPlatform === 'win32';
+  /** mac 专有的菜单项，Windows 上不放 */
+  const macOnly = (...items: MenuItemConstructorOptions[]) => (win32 ? [] : items);
   const template: MenuItemConstructorOptions[] = [
     {
       label: app.name,
@@ -184,12 +207,14 @@ function buildMenu() {
         { label: t('检查更新…'), click: () => send('check-update') },
         { label: t('设置…'), accelerator: 'CmdOrCtrl+,', click: () => send('settings') },
         { type: 'separator' },
-        { label: t('服务'), role: 'services' },
-        { type: 'separator' },
-        { label: t('隐藏 {name}', { name: app.name }), role: 'hide' },
-        { label: t('隐藏其他'), role: 'hideOthers' },
-        { label: t('全部显示'), role: 'unhide' },
-        { type: 'separator' },
+        ...macOnly(
+          { label: t('服务'), role: 'services' },
+          { type: 'separator' },
+          { label: t('隐藏 {name}', { name: app.name }), role: 'hide' },
+          { label: t('隐藏其他'), role: 'hideOthers' },
+          { label: t('全部显示'), role: 'unhide' },
+          { type: 'separator' },
+        ),
         { label: t('退出 {name}', { name: app.name }), role: 'quit' },
       ],
     },
@@ -210,6 +235,8 @@ function buildMenu() {
       submenu: [
         { label: t('撤销'), accelerator: 'CmdOrCtrl+Z', click: () => send('undo') },
         { label: t('重做'), accelerator: 'CmdOrCtrl+Shift+Z', click: () => send('redo') },
+        // Windows 习惯的第二个重做键；隐藏项的快捷键照样生效
+        ...(win32 ? [{ label: t('重做'), accelerator: 'Ctrl+Y', visible: false, click: () => send('redo') }] : []),
         { type: 'separator' },
         { label: t('剪切'), role: 'cut' },
         { label: t('拷贝'), role: 'copy' },
@@ -220,7 +247,7 @@ function buildMenu() {
             const wc = (win as BrowserWindow | undefined)?.webContents ?? BrowserWindow.getFocusedWindow()?.webContents;
             if (!wc) return;
             // 剪贴板里有图：交给画布新建页面；否则照常粘贴文字
-            if (clipboardPdf() || !clipboardImage().isEmpty()) wc.send('menu', 'paste-image' satisfies MenuAction);
+            if (clipboardPdf() || hasClipboardImage()) wc.send('menu', 'paste-image' satisfies MenuAction);
             else wc.paste();
           },
         },
@@ -249,12 +276,14 @@ function buildMenu() {
     },
     {
       label: t('窗口'),
-      role: 'windowMenu',
+      ...(win32 ? {} : { role: 'windowMenu' as const }),
       submenu: [
         { label: t('最小化'), role: 'minimize' },
-        { label: t('缩放'), role: 'zoom' },
-        { type: 'separator' },
-        { label: t('前置全部窗口'), role: 'front' },
+        ...macOnly(
+          { label: t('缩放'), role: 'zoom' },
+          { type: 'separator' },
+          { label: t('前置全部窗口'), role: 'front' },
+        ),
       ],
     },
   ];
@@ -270,6 +299,8 @@ function registerIpc() {
     const chk = checkTrashable(dir, readRecent(recentFile()), homedir());
     if (!chk.ok) return chk;
     if (isShot) return { ok: false as const, message: t('截图模式不做实际删除') };
+    // Windows 上被监视着的文件夹移不进回收站
+    if (isWin && currentPkgDir && foldPath(currentPkgDir) === foldPath(dir)) { specWatcher?.close(); specWatcher = null; }
     try {
       await shell.trashItem(dir);
     } catch (err) {
@@ -380,28 +411,36 @@ function registerIpc() {
     const pdf = clipboardPdf();
     if (pdf) { const r = await renderPdf(pdf, { binary: pdfBinary() }); return r ? { ...r, pdf: true } : { pages: [], total: 0, pdf: true }; }
     const img = clipboardImage();
-    return img.isEmpty() ? null : { pages: [new Uint8Array(img.toPNG())], total: 1, pdf: false };
+    if (img && 'kind' in img) return img;
+    return img ? { pages: [img.png], total: 1, pdf: false } : null;
   });
   // PDF 字节或文件路径（开始页「从 PDF 新建」选的文件）
   ipcMain.handle('pdf:render', (_e, src: Uint8Array | string) => (typeof src === 'string' ? (/\.pdf$/i.test(src) ? renderPdf(src, { binary: pdfBinary() }) : null) : isPdf(src) ? renderPdf(src, { binary: pdfBinary() }) : null));
   ipcMain.handle('clipboard:readImage', () => {
     const img = clipboardImage();
-    return img.isEmpty() ? null : new Uint8Array(img.toPNG());
+    if (img && 'kind' in img) return img;
+    return img?.png ?? null;
   });
   ipcMain.handle('pkg:recheck', (_e, dir: string) => {
     try { return recheck(dir); } catch { return null; }
   });
   ipcMain.handle('shell:reveal', (_e, p: string) => shell.showItemInFolder(p));
-  ipcMain.handle('shell:openInEditor', (_e, p: string) => shell.openPath(p));
-  // 红绿灯按钮的位置跟着顶栏走：画布顶栏是浮岛（top 12、高 38，中线 31），开始页顶栏更矮，保持默认
-  ipcMain.handle('win:setTrafficLights', (e, mode: 'canvas' | 'default') => {
-    BrowserWindow.fromWebContents(e.sender)?.setWindowButtonPosition(mode === 'canvas' ? TRAFFIC_CANVAS : TRAFFIC_DEFAULT);
+  ipcMain.handle('shell:openInEditor', async (_e, p: string) => {
+    const err = await shell.openPath(p);
+    // .yaml 在 Windows 上常没有关联程序：退回记事本
+    if (err && isWin) spawn('notepad.exe', [p], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+  });
+  // 系统窗口按钮跟着顶栏走：画布顶栏是浮岛（top 12、高 38，中线 31），开始页顶栏更矮，保持默认。Windows 改右上角按钮区的高度和颜色
+  ipcMain.handle('win:setTrafficLights', (e, mode: ChromeMode, shade?: ChromeShade) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (isMac) win?.setWindowButtonPosition(mode === 'canvas' ? TRAFFIC_CANVAS : TRAFFIC_DEFAULT);
+    else if (isWin) win?.setTitleBarOverlay(titleBarOverlayFor(mode, shade));
   });
   ipcMain.handle('win:setDirty', (e, d: boolean, title: string) => {
     dirty = d;
     const win = BrowserWindow.fromWebContents(e.sender);
     win?.setTitle(`${d ? '• ' : ''}${title}`);
-    win?.setDocumentEdited(d);
+    if (isMac) win?.setDocumentEdited(d);
   });
   ipcMain.handle('win:closeNow', (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
@@ -422,7 +461,21 @@ function registerIpc() {
   ipcMain.handle('app:skillPath', () => skillPathOf(repoRoot({ packaged: app.isPackaged, appPath: app.getAppPath(), env: process.env, home: homedir() })));
 }
 
+/** Windows 上只开一个实例：升级安装会结束安装目录下的所有进程，第二个实例里没保存的改动会丢。 */
+const secondInstance = isWin && !isShot && !app.requestSingleInstanceLock();
+if (secondInstance) app.quit();
+else if (isWin && !isShot) {
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
+}
+
 void app.whenReady().then(async () => {
+  if (secondInstance) return;
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(join(__dirname, '../../build/icon.png'));
   protocol.handle(DRAFT_SCHEME, (req) => {
     const file = resolveDraftPath(currentPkgDir, new URL(req.url).pathname);
@@ -433,6 +486,8 @@ void app.whenReady().then(async () => {
   registerIpc();
   initUpdater({ settingsFile: settingsFile(), isShot });
   buildMenu();
+  const selfCheckOut = isShot ? process.argv.find((a) => a.startsWith('--selfcheck='))?.slice('--selfcheck='.length) : undefined;
+  if (selfCheckOut) { app.exit((await runSelfCheck(selfCheckOut)) ? 0 : 1); return; }
   if (isShot) {
     await runShots({ createWindow, recentFile: recentFile() });
     app.quit();
@@ -455,6 +510,8 @@ const pdfBinary = () => pdfpagesBinary({ appPath: app.getAppPath(), packaged: ap
  * 所以先读 NSFilenamesPboardType（plist 里是真实路径），再退回 file-url。
  */
 function clipboardFiles(): string[] {
+  // 资源管理器里拷贝的文件（只给得到第一个）
+  if (isWin) return parseFileNameW(clipboard.readBuffer('FileNameW'));
   const plist = clipboard.read('NSFilenamesPboardType');
   if (plist) {
     const paths = filePathsFromPlist(plist);
@@ -472,18 +529,31 @@ function clipboardFiles(): string[] {
 function clipboardPdf(): string | Uint8Array | null {
   const file = clipboardFiles().find((f) => /\.pdf$/i.test(f));
   if (file) return file;
-  const buf = clipboard.readBuffer('com.adobe.pdf');
+  // Windows 上 Adobe 登记的剪贴板格式名是 Portable Document Format
+  const buf = clipboard.readBuffer(isWin ? 'Portable Document Format' : 'com.adobe.pdf');
   return buf.length && isPdf(new Uint8Array(buf)) ? new Uint8Array(buf) : null;
 }
 
-/** 剪贴板里的图：拷贝的图片文件优先（否则读到的是文件图标）；其次截图等图像数据。 */
-function clipboardImage(): Electron.NativeImage {
-  const file = clipboardFiles().find((f) => /\.(png|jpe?g|gif|webp|heic|tiff?|bmp)$/i.test(f));
+/**
+ * 剪贴板里的图：拷贝的图片文件优先（否则读到的是文件图标）；其次截图等图像数据。
+ * Windows 的 nativeImage 只认 PNG / JPEG：其余格式的文件交给界面解码或提示，不退回剪贴板图像。
+ */
+function clipboardImage(): { png: Uint8Array } | ClipboardFileImage | null {
+  const file = clipboardFiles().find((f) => (isWin ? /\.(png|jpe?g|gif|webp|hei[cf]|tiff?|bmp)$/i : /\.(png|jpe?g|gif|webp|heic|tiff?|bmp)$/i).test(f));
+  let img: Electron.NativeImage | null = null;
   if (file) {
-    const img = nativeImage.createFromPath(file);
-    if (!img.isEmpty()) return img;
+    img = nativeImage.createFromPath(file);
+    if (img.isEmpty() && isWin) return foreignImage(file, () => readFileSync(file));
   }
-  return clipboard.readImage();
+  if (!img || img.isEmpty()) img = clipboard.readImage();
+  return img.isEmpty() ? null : { png: new Uint8Array(img.toPNG()) };
+}
+
+/** 菜单粘贴只要知道有没有图，不转码 */
+function hasClipboardImage(): boolean {
+  if (!isWin) return clipboardImage() !== null;
+  if (clipboardFiles().some((f) => /\.(png|jpe?g|gif|webp|hei[cf]|tiff?|bmp)$/i.test(f))) return true;
+  return !clipboard.readImage().isEmpty();
 }
 
 /** 改名 SketchAnalysis → Sketch Canvas（2026-12-16）：最近打开列表从旧数据目录搬过来一次。 */

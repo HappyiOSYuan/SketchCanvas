@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extractTypeNames, PAGE_SOURCE_EXT, safeRepoPath } from '../../../spec-core/src/load';
+import { splitPath } from '../shared/paths';
 
 /** rel 必须是 Modules 或 Modules/…，不含 ..、绝对路径，也不能经符号链接逃出 repo；合法返回绝对路径。 */
 function modulesPath(repo: string, rel: string): string | null {
-  const parts = rel.split('/').filter(Boolean);
+  const parts = splitPath(rel);
   if (parts[0] !== 'Modules' || parts.includes('..') || parts.includes('.')) return null;
   return safeRepoPath(repo, parts.join('/'));
 }
@@ -32,7 +33,7 @@ export function isHiddenTreeName(name: string, atRoot: boolean): boolean {
 
 /** 文件选择树用：rel 为 repo 内任意相对目录（'' = repo 根），拒绝 ..、绝对路径、符号链接逃逸。 */
 function treePath(repo: string, rel: string): string | null {
-  const parts = rel.split('/').filter(Boolean);
+  const parts = splitPath(rel);
   if (parts.includes('..') || parts.includes('.')) return null;
   return safeRepoPath(repo, parts.length ? parts.join('/') : '.');
 }
@@ -41,7 +42,7 @@ function treePath(repo: string, rel: string): string | null {
 export function listTrunkPickDirs(repo: string, rel: string): string[] {
   const abs = treePath(repo, rel);
   if (!abs || !existsSync(abs)) return [];
-  const atRoot = rel.split('/').filter(Boolean).length === 0;
+  const atRoot = splitPath(rel).length === 0;
   try {
     return readdirSync(abs, { withFileTypes: true })
       .filter((e) => e.isDirectory() && !isHiddenTreeName(e.name, atRoot))
@@ -56,7 +57,7 @@ export function listTrunkPickDirs(repo: string, rel: string): string[] {
 export function listTrunkFiles(repo: string, rel: string): string[] {
   const abs = treePath(repo, rel);
   if (!abs || !existsSync(abs)) return [];
-  const atRoot = rel.split('/').filter(Boolean).length === 0;
+  const atRoot = splitPath(rel).length === 0;
   try {
     return readdirSync(abs, { withFileTypes: true })
       .filter((e) => e.isFile() && PAGE_SOURCE_EXT.test(e.name) && !isHiddenTreeName(e.name, atRoot))

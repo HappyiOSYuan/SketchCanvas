@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { buildCheckContext, checkSpec } from '../src/check.js';
 import { buildPlan } from '../src/plan.js';
 import { buildTestCases, renderTestsMd } from '../src/testcases.js';
+
+// 计划里的绝对路径按当前平台算（win32 带盘符、用 /）
+const abs = (p: string) => resolve(p).replaceAll('\\', '/');
 
 function spec(notes: any[] = [], screenExtra: any = {}, linkExtra: any = {}): any {
   return {
@@ -162,7 +166,7 @@ test('plan：screens/<id>.md 含条目全文（多行保留）、自动关联和
   const md = screens.List;
   assert.ok(md.includes('## 需求说明（来自说明图）'));
   assert.ok(md.includes('29.6 归档后\nA12 括号红字「尚未归档完」\n第三行'));
-  assert.ok(md.includes('/pkg/drafts/notes/a.png'));
+  assert.ok(md.includes(abs('/pkg/drafts/notes/a.png')));
   assert.ok(md.includes('识别未确认'));
   assert.ok(md.includes('全模块适用的一句话'));
   assert.ok(!md.includes('不做的一句'));

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { clipboardPng } from '../lib/clipboardImage';
 import { t } from '../lib/i18n';
 import { computed, nextTick, ref, watch } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
@@ -39,9 +40,9 @@ async function onFile(e: Event) {
   try { await replaceDraft(props.data.id, await fileToPng(f)); } catch { flash(t('这张图读不出来')); }
 }
 async function pasteReplace() {
-  const png = await window.sa.readClipboardImage();
-  if (!png) { flash(t('剪贴板里没有图片')); return; }
-  await replaceDraft(props.data.id, png);
+  const r = await clipboardPng();
+  if ('error' in r) { flash(r.error); return; }
+  await replaceDraft(props.data.id, r.png);
 }
 
 async function finish(save: boolean) {

@@ -147,7 +147,7 @@ test('diffCases：新增 / 变化 / 删掉', () => {
 test('plan-cli 端到端：重跑无变化', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'tc-'));
   cpSync(demoDir, join(tmp, 'demo'), { recursive: true });
-  const run = () => spawnSync('npx', ['tsx', 'src/plan-cli.ts', join(tmp, 'demo/spec.yaml'), '--out-dir', join(tmp, 'plan')], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' });
+  const run = () => spawnSync(process.execPath, ['--import', 'tsx', 'src/plan-cli.ts', join(tmp, 'demo/spec.yaml'), '--out-dir', join(tmp, 'plan')], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' });
   const r1 = run();
   const j1 = readFileSync(join(tmp, 'plan/tests.json'), 'utf8');
   const r2 = run();
@@ -207,7 +207,7 @@ test('check --no-write：不写 report.md 和锁；不带则都写；与 --accep
   const tmp = mkdtempSync(join(tmpdir(), 'nw-'));
   cpSync(demoDir, join(tmp, 'demo'), { recursive: true });
   const spec = join(tmp, 'demo/spec.yaml');
-  const run = (...a: string[]) => spawnSync('npx', ['tsx', 'src/cli.ts', spec, ...a], { cwd, encoding: 'utf8' });
+  const run = (...a: string[]) => spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', spec, ...a], { cwd, encoding: 'utf8' });
   const r1 = run('--no-write');
   assert.match(r1.stdout, /接口文档：/);
   assert.ok(!existsSync(join(tmp, 'demo/report.md')));

@@ -13,6 +13,7 @@ import UpdatePanel from './components/UpdatePanel.vue';
 import { checkNow, initUpdaterUi, openSettings, updateUi } from './lib/updater';
 import { pdfImport } from './lib/pdfImport';
 import { t } from './lib/i18n';
+import { setChrome } from './lib/platform';
 import { parseSplash } from './lib/splash';
 import { canvasBus, flash, goStart, saveBeforeLeave, onSpecChanged, openDir, params, recheck, redo, save, store, undo, windowTitle } from './store';
 
@@ -60,7 +61,7 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => { off?.(); offSpec?.(); offUpdate?.(); });
 watch([() => store.dirty, windowTitle], ([d, t]) => { void window.sa.setDirty(d, t); }, { immediate: true });
-watch(() => store.view, (v) => { void window.sa.setTrafficLights(v === 'canvas' ? 'canvas' : 'default'); }, { immediate: true });
+watch(() => store.view, (v) => { setChrome(v === 'canvas' ? 'canvas' : 'default'); }, { immediate: true });
 </script>
 
 <template>

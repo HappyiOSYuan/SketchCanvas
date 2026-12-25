@@ -280,7 +280,7 @@ test('S16 必填入参缺失；嵌套入参只看顶层名', () => {
 });
 
 test('checkSpecFile：读 yaml 夹具', () => {
-  const { findings } = checkSpecFile(new URL('./fixtures/spec.yaml', import.meta.url).pathname);
+  const { findings } = checkSpecFile(fileURLToPath(new URL('./fixtures/spec.yaml', import.meta.url)));
   assert.equal(findings.filter((f) => f.level === 'error').length, 0);
 });
 

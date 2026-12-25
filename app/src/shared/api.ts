@@ -2,6 +2,7 @@ import type { ApiDoc } from '../../../spec-core/src/apidoc';
 import type { TestItem } from '../../../spec-core/src/tests';
 import type { LangPref, LangState } from './i18n';
 import type { UpdateApi, UpdateSnapshot } from './updateTypes';
+import type { ChromeMode, ChromeShade } from './platform';
 import type { ApiRef, Finding, Flow, Gate, Link, Screen, Spec } from '../../../spec-core/src/types';
 
 export type { LangPref, LangState, UpdateSnapshot };
@@ -112,6 +113,9 @@ export type MenuAction =
   | 'zoom-in' | 'zoom-out' | 'zoom-fit' | 'zoom-reset' | 'toggle-todo' | 'open-apis' | 'open-flows' | 'copy-kickoff' | 'close-overlay'
   | 'settings' | 'check-update';
 
+/** 剪贴板里拷贝的图片文件，主进程解不开时（只在 Windows 出现） */
+export type ClipboardFileImage = { kind: 'encoded'; bytes: Uint8Array; mime: string } | { kind: 'unsupported' } | { kind: 'unreadable' };
+
 export interface SaApi {
   recentList(): Promise<RecentEntry[]>;
   /** 只从最近列表去掉，文件夹不动 */
@@ -159,9 +163,9 @@ export interface SaApi {
   writeDraft(dir: string, rel: string, data: Uint8Array): Promise<boolean>;
   renameDraft(dir: string, from: string, to: string): Promise<boolean>;
   /** 剪贴板里的图（PNG 字节）；没有图返回 null */
-  readClipboardImage(): Promise<Uint8Array | null>;
+  readClipboardImage(): Promise<Uint8Array | ClipboardFileImage | null>;
   /** 剪贴板里要建成页面的图：PDF 每页一张（长边约 4800px，最多 20 页；total 是 PDF 总页数），普通图就一张；都没有返回 null */
-  readClipboardPages(): Promise<{ pages: Uint8Array[]; total: number; pdf: boolean } | null>;
+  readClipboardPages(): Promise<{ pages: Uint8Array[]; total: number; pdf: boolean } | ClipboardFileImage | null>;
   /** 把 PDF（字节或文件路径）每页渲染成 PNG；不是 PDF / 工具不可用 / 读不了返回 null */
   renderPdf(src: Uint8Array | string): Promise<{ pages: Uint8Array[]; total: number } | null>;
   /** 用 macOS Vision 识别草稿图（包内相对路径）的导航标题；识别不到 / 工具不可用返回 null */
@@ -174,8 +178,8 @@ export interface SaApi {
   revealInFinder(path: string): Promise<void>;
   openInEditor(path: string): Promise<void>;
   setDirty(dirty: boolean, title: string): Promise<void>;
-  /** 红绿灯按钮位置：canvas = 对齐画布顶栏浮岛；default = 开始页 */
-  setTrafficLights(mode: 'canvas' | 'default'): Promise<void>;
+  /** 系统窗口按钮跟着顶栏走：mac 调红绿灯位置，Windows 改右上角按钮区的高度和颜色（shade 只对 Windows 有用） */
+  setTrafficLights(mode: ChromeMode, shade?: ChromeShade): Promise<void>;
   closeNow(): Promise<void>;
   /** 「保存并关闭」没存成：窗口留下，挂着的退出 / 安装请求作废 */
   closeAborted(): Promise<void>;

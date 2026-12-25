@@ -1,16 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { expandHome } from '../../../spec-core/src/load';
 import type { CreateArgs, CreateResult } from '../shared/api';
+import { badFileName, isWin32Rooted, tildePath, toSlash } from '../shared/paths';
 import { atomicWrite } from './atomic';
 import { t } from './i18n';
 
-/** 家目录下的路径写成 ~/…，spec.yaml 里更好读，也能跨机器。 */
-export function tildify(p: string): string {
-  const h = homedir();
-  return p === h ? '~' : p.startsWith(h + sep) ? `~/${p.slice(h.length + 1)}` : p;
+/** 家目录下的路径写成 ~/…，spec.yaml 里更好读，也能跨机器；win32 下一律用 /。 */
+export function tildify(p: string, platform: string = process.platform, home: string = homedir()): string {
+  return tildePath(p, home, platform);
 }
 
 /** 不加引号会被 YAML 读成数字 / 布尔 / null 的值（如模块名 1、true、null、0x1F、1e3） */
@@ -37,7 +37,8 @@ export function enclosingTrunk(repo: string): string | null {
   return null;
 }
 
-export function relDirOk(rel: string): boolean {
+export function relDirOk(rel: string, platform: string = process.platform): boolean {
+  if (platform === 'win32' && isWin32Rooted(rel)) return false;
   return rel.trim() !== '' && !rel.startsWith('/') && !rel.startsWith('~') && !rel.split(/[\\/]/).includes('..');
 }
 
@@ -59,6 +60,7 @@ export function buildSkeleton(args: { repo: string; name: string; prefix: string
 export function createPackage(args: CreateArgs): CreateResult {
   const name = args.name.trim();
   if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) return { ok: false, message: t('模块名不能为空，也不能含 / 或 \\') };
+  if (badFileName(name)) return { ok: false, message: t('模块名不能含 < > : " | ? *，不能以点结尾，也不能是 CON、NUL 这类系统保留名') };
   if (!/^[A-Za-z][A-Za-z0-9]*$/.test(args.prefix.trim())) return { ok: false, message: t('类名前缀必填，只能含字母和数字、以字母开头（类名 = GF + 前缀 + 页面 id）') };
   if (!relDirOk(args.dir)) return { ok: false, message: t('默认代码目录必须是 trunk 下的相对路径，不能含 ..') };
   const repo = resolve(expandHome(args.repo));
@@ -69,7 +71,7 @@ export function createPackage(args: CreateArgs): CreateResult {
   if (existsSync(dir) && readdirSync(dir).length > 0) return { ok: false, message: t('{path} 已存在且不是空目录', { path: dir }) };
   try {
     mkdirSync(join(dir, 'drafts'), { recursive: true });
-    atomicWrite(join(dir, 'spec.yaml'), buildSkeleton({ repo, name, prefix: args.prefix.trim(), dir: args.dir.trim() }));
+    atomicWrite(join(dir, 'spec.yaml'), buildSkeleton({ repo, name, prefix: args.prefix.trim(), dir: toSlash(args.dir.trim()) }));
   } catch (e) {
     return { ok: false, message: t('创建失败：{reason}', { reason: (e as Error).message }) };
   }

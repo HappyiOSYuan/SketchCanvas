@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tildePath } from '../../../shared/paths';
 import { growHooks } from '../lib/growFrom';
 const zoomGrow = growHooks({ target: '.pi-zoom-img' });
 const modalGrow = growHooks({ target: '.modal' });
@@ -31,7 +32,7 @@ async function chooseRepo() {
   const p = await window.sa.chooseDirectory(t('选择 trunk 根目录'), repo.value || undefined);
   if (!p) return;
   const home = await window.sa.homeDir();
-  setRepo(p === home || p.startsWith(home + '/') ? '~' + p.slice(home.length) : p);
+  setRepo(tildePath(p, home));
 }
 function fixRepo() { if (repoState.value.root) setRepo(repoState.value.root); }
 

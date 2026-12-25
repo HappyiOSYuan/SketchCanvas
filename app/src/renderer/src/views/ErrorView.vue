@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ParseErrorInfo } from '../../../shared/api';
 import Icon from '../components/Icon.vue';
+import { baseName } from '../../../shared/paths';
 import { t } from '../lib/i18n';
 import { goStart, openDir } from '../store';
 
@@ -10,8 +11,8 @@ const open = () => window.sa.openInEditor(props.error.specPath);
 
 <template>
   <div class="dotted" style="position: absolute; inset: 0" />
-  <div class="island left" style="padding-left: 84px">
-    <Icon name="folder-open" /><span class="name">{{ error.dir.split('/').pop() }}</span><span class="badge">{{ t('{n} 页', { n: 0 }) }}</span>
+  <div class="island left">
+    <Icon name="folder-open" /><span class="name">{{ baseName(error.dir) }}</span><span class="badge">{{ t('{n} 页', { n: 0 }) }}</span>
   </div>
   <div class="island center err">
     <Icon name="file-x" /><b>{{ t('spec.yaml 解析失败') }}</b><span v-if="error.line">{{ t('第 {line} 行第 {col} 列', { line: error.line, col: error.col ?? '' }) }}</span>

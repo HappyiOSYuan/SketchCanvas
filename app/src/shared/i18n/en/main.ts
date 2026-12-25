@@ -42,6 +42,7 @@ export default {
   '截图模式只读': 'Screenshot mode is read-only',
   'spec 内容无法解析，已拒绝写入': 'The spec can’t be parsed, so it wasn’t written',
   '模块名不能为空，也不能含 / 或 \\': 'Enter a module name without / or \\',
+  '模块名不能含 < > : " | ? *，不能以点结尾，也不能是 CON、NUL 这类系统保留名': 'The module name can’t contain < > : " | ? *, end with a period, or be a reserved name such as CON or NUL',
   '类名前缀必填，只能含字母和数字、以字母开头（类名 = GF + 前缀 + 页面 id）': 'Enter a class prefix: letters and digits, starting with a letter (class name = GF + prefix + page ID)',
   '默认代码目录必须是 trunk 下的相对路径，不能含 ..': 'The default code folder must be a relative path inside trunk, without ..',
   'trunk 根目录不存在：{path}': 'The trunk root folder doesn’t exist: {path}',

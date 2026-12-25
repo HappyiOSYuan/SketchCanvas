@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { splitPath } from '../../../shared/paths';
 import { computed, onMounted, reactive, ref } from 'vue';
 import TreeRow from './TreeRow.vue';
 import { t } from '../lib/i18n';
@@ -7,7 +8,7 @@ import type { TreeItem } from './TreeRow.vue';
 const props = defineProps<{ repo: string; initial: string; fallbackDir: string }>();
 const emit = defineEmits<{ pick: [rel: string]; close: [] }>();
 
-const root = reactive<TreeItem>({ name: props.repo.split('/').filter(Boolean).pop() || 'repo', rel: '', children: null, open: false });
+const root = reactive<TreeItem>({ name: splitPath(props.repo).pop() || 'repo', rel: '', children: null, open: false });
 const selected = ref(props.initial || '');
 const isFile = computed(() => /\.(swift|h|m)$/.test(selected.value));
 const load = (rel: string) => window.sa.listTrunkPickDirs(props.repo, rel);

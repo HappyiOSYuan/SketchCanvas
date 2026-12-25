@@ -20,7 +20,8 @@ describe('navtitle JSON 解析', () => {
     expect(parseNavTitle('{"title":3}')).toBeNull();
     expect(parseNavTitle('')).toBeNull();
   });
-  it('二进制不存在 → null；假二进制输出 JSON → 解析；失败退出 → null', async () => {
+  // 下面走的是原生小工具那条路，win32 上换成 engine/（见 engine.test.ts）
+  it.skipIf(process.platform === 'win32')('二进制不存在 → null；假二进制输出 JSON → 解析；失败退出 → null', async () => {
     expect(await ocrNavTitle('/nonexistent.png', { binary: '/nonexistent/navtitle' })).toBeNull();
     const dir = mkdtempSync(join(tmpdir(), 'sa-ocr-test-'));
     const ok = join(dir, 'ok.sh');
@@ -34,8 +35,8 @@ describe('navtitle JSON 解析', () => {
     expect(await ocrNavTitle('/x.png', { binary: bad })).toBeNull();
   });
   it('二进制路径：开发在 resources/，打包在 resourcesPath', () => {
-    expect(navtitleBinary({ appPath: '/a', packaged: false, resourcesPath: '/r' })).toBe('/a/resources/navtitle');
-    expect(navtitleBinary({ appPath: '/a', packaged: true, resourcesPath: '/r' })).toBe('/r/navtitle');
+    expect(navtitleBinary({ appPath: '/a', packaged: false, resourcesPath: '/r' })).toBe(join('/a', 'resources', 'navtitle'));
+    expect(navtitleBinary({ appPath: '/a', packaged: true, resourcesPath: '/r' })).toBe(join('/r', 'navtitle'));
   });
 });
 

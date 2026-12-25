@@ -8,6 +8,7 @@ import { CARD_H, CARD_W, screenHeight } from './draftSize';
 import { layoutWithGrid } from './layout';
 import type { LayoutEdge, Positions } from './layout';
 import { arr, isObj } from './guards';
+import { baseName } from '../../../shared/paths';
 
 /** 卡宽固定；PAGE_H 是缺省卡高（没有草稿图 / 还没拿到图片尺寸时用），真实卡高见 pageHeights */
 export const PAGE_W = CARD_W;
@@ -171,7 +172,7 @@ export function inferReturnTargets(links: unknown[], ids: Set<string>, l: { from
 export const entryNodeId = (i: number) => `entry:${i}`;
 export const linkLabel = (l: { trigger?: string; when?: string; action?: string }) =>
   [l.trigger, l.when, l.action].filter((x) => typeof x === 'string' && x.trim() !== '').join(' · ');
-export const lastSegment = (p: string) => p.split('/').filter(Boolean).pop() ?? p;
+export const lastSegment = (p: string) => baseName(p);
 
 /**
  * 只留「往更深一层走」的边交给 dagre：从入口按 push / present 广度优先定层，

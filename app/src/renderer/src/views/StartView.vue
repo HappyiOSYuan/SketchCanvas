@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { clipboardPages } from '../lib/clipboardImage';
+import { foldPath, tildePath } from '../../../shared/paths';
 import { growHooks } from '../lib/growFrom';
 const modalGrow = growHooks({ target: '.modal' });
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
@@ -27,7 +29,7 @@ const recent = ref<RecentEntry[]>([]);
 const busy = ref(false);
 const createError = ref('');
 
-const tilde = (p: string) => (home.value && (p === home.value || p.startsWith(home.value + '/')) ? '~' + p.slice(home.value.length) : p);
+const tilde = (p: string) => tildePath(p, home.value);
 const defaultDir = computed(() => `Modules/${name.value.trim() || t('模块名')}`);
 const dir = computed(() => dirOverride.value ?? defaultDir.value);
 const prefixOk = computed(() => /^[A-Za-z][A-Za-z0-9]*$/.test(prefix.value.trim()));
@@ -42,7 +44,7 @@ const outPath = computed(() => {
   if (!r) return { head: t('<trunk 根目录>'), mark: '', tail };
   const st = repoState.value;
   const full = tilde(r).replace(/\/+$/, '');
-  if (st.state === 'inside' && st.root && full.startsWith(st.root + '/')) return { head: st.root, mark: full.slice(st.root.length), tail };
+  if (st.state === 'inside' && st.root && foldPath(full).startsWith(foldPath(st.root) + '/')) return { head: st.root, mark: full.slice(st.root.length), tail };
   return { head: full, mark: '', tail };
 });
 
@@ -148,7 +150,8 @@ async function choosePdf() {
   if (p) await importPdf(await window.sa.renderPdf(p));
 }
 async function pastePdf() {
-  const r = await window.sa.readClipboardPages();
+  const r = await clipboardPages();
+  if (r && 'error' in r) { pdfMsg.value = r.error; return; }
   // 开始页只接 PDF：普通图片要先打开一个需求包再贴
   if (!r || !r.pdf) { pdfMsg.value = t('开始页只能粘贴 PDF；图片请先打开需求包再贴进画布'); return; }
   await importPdf(r);
@@ -222,9 +225,9 @@ function when(at: number): string {
         <button class="btn sm" @click="chooseRepo">{{ repo.trim() ? t('更改目录') : t('选择目录') }}</button>
       </div>
       <div class="b-h-right">
-        <span><span class="kbd">⌘N</span> {{ t('新建') }}</span>
-        <span><span class="kbd">⌘O</span> {{ t('打开文件夹') }}</span>
-        <span><span class="kbd">⌘V</span> {{ t('粘贴 PDF') }}</span>
+        <span><span class="kbd">{{ t('⌘N') }}</span> {{ t('新建') }}</span>
+        <span><span class="kbd">{{ t('⌘O') }}</span> {{ t('打开文件夹') }}</span>
+        <span><span class="kbd">{{ t('⌘V') }}</span> {{ t('粘贴 PDF') }}</span>
       </div>
       <UpdatePill />
       <button type="button" class="btn sm b-settings" :title="t('设置（⌘,）')" :aria-label="t('设置（⌘,）')" @click="openSettings"><Icon name="settings" /></button>
@@ -317,7 +320,7 @@ function when(at: number): string {
             <span class="t"><Icon name="folder-open" />{{ t('打开需求包') }}<span class="sub-count">{{ t('最近打开 · {n} 个', { n: recent.length }) }}</span></span>
             <span class="head-r">
               <span class="open-tip">{{ t('支持任意含 spec.yaml 的文件夹') }}</span>
-              <button class="btn" @click="chooseOpen"><Icon name="folder-open" />{{ t('打开文件夹…') }} <span class="kbd">⌘O</span></button>
+              <button class="btn" @click="chooseOpen"><Icon name="folder-open" />{{ t('打开文件夹…') }} <span class="kbd">{{ t('⌘O') }}</span></button>
             </span>
           </h2>
         </div>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { clipboardPages, unsupportedImage } from '../lib/clipboardImage';
+import { winImageFileKind } from '../../../shared/paths';
 import { locale, t } from '../lib/i18n';
 import { growHooks } from '../lib/growFrom';
 const todoGrow = growHooks({ plain: 'slide-left', spring: true });
@@ -25,6 +27,8 @@ import LinkPopover from '../components/LinkPopover.vue';
 import PageNode from '../components/PageNode.vue';
 import ImageViewer from '../components/ImageViewer.vue';
 import PageSheet from '../components/PageSheet.vue';
+import { splitPath } from '../../../shared/paths';
+import { isWin, wheelZoomFactor } from '../lib/platform';
 import SplitOverlay from '../components/SplitOverlay.vue';
 import TodoPanel from '../components/TodoPanel.vue';
 import Toast from '../components/Toast.vue';
@@ -552,6 +556,8 @@ const onSplitCancel = () => {
 };
 
 const isPdfFile = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+// Windows 上 HEIC / TIFF 解不开（类型可能是空串，按扩展名认）
+const isForeign = (f: File) => isWin && winImageFileKind(f.name) === 'unsupported';
 const pdfFail = () => t('PDF 读不出来（加密的 PDF 先解除密码）');
 /** PDF 超过上限只渲染前面几页：告诉用户 */
 function noteTruncated(r: { pages: Uint8Array[]; total: number }) {
@@ -576,8 +582,9 @@ async function importPdfPages(r: { pages: Uint8Array[]; total: number }, spot: (
 }
 
 async function pasteImage() {
-  const r = await window.sa.readClipboardPages();
+  const r = await clipboardPages();
   if (!r) { flash(t('剪贴板里没有图片或 PDF')); return; }
+  if ('error' in r) { flash(r.error); return; }
   if (!r.pages.length) { flash(pdfFail()); return; }
   if (r.pages.length > 1) { await importPdfPages(r, () => centerSpot); return; }
   noteTruncated(r);
@@ -585,7 +592,7 @@ async function pasteImage() {
 }
 const onDrop = (e: DragEvent) => batched(() => dropFiles(e));
 async function dropFiles(e: DragEvent) {
-  const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/') || isPdfFile(f));
+  const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/') || isPdfFile(f) || isForeign(f));
   if (!files.length) return;
   let i = 0;
   const spotAt = (n: number) => () => {
@@ -593,6 +600,7 @@ async function dropFiles(e: DragEvent) {
     return freeSpot({ x: c.x - PAGE_W / 2, y: c.y - PAGE_H / 2 });
   };
   for (const f of files) {
+    if (isForeign(f)) { flash(unsupportedImage()); continue; }
     if (isPdfFile(f)) {
       // PDF：每页高清渲染成图（长边约 4800px），逐页走拆图
       const r = await window.sa.renderPdf(new Uint8Array(await f.arrayBuffer()));
@@ -685,6 +693,19 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === 'h' || e.key === 'H') tool.value = 'pan';
   else if (e.key === 'l' || e.key === 'L') tool.value = 'link';
 }
+/** Windows：Ctrl + 滚轮（含触控板捏合）以鼠标处为中心缩放 */
+function onPinch(e: WheelEvent) {
+  const target = e.target as Element;
+  if (!e.ctrlKey || !target.closest('.vue-flow') || target.closest('.nowheel')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const box = target.closest('.vue-flow')!.getBoundingClientRect();
+  const { x, y, zoom } = viewport.value;
+  const next = Math.min(2, Math.max(0.35, zoom * wheelZoomFactor(e.deltaY, e.deltaMode)));
+  const px = e.clientX - box.left;
+  const py = e.clientY - box.top;
+  void setViewport({ x: px - (px - x) * (next / zoom), y: py - (py - y) * (next / zoom), zoom: next });
+}
 const onResize = () => { winW.value = window.innerWidth; winH.value = window.innerHeight; };
 onMounted(() => {
   // 空包没有节点，onNodesInitialized 不会触发：直接算就绪
@@ -694,6 +715,7 @@ onMounted(() => {
   window.addEventListener('keyup', onAltKey);
   window.addEventListener('blur', onBlurSnap);
   window.addEventListener('resize', onResize);
+  if (isWin) window.addEventListener('wheel', onPinch, { capture: true, passive: false });
   canvasBus.pasteImage = pasteImage;
   canvasBus.run = runAction;
   if (params.get('shot') === '1') installShotHooks();
@@ -724,6 +746,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keyup', onAltKey);
   window.removeEventListener('blur', onBlurSnap);
   window.removeEventListener('resize', onResize);
+  window.removeEventListener('wheel', onPinch, { capture: true });
   canvasBus.pasteImage = undefined;
   canvasBus.run = undefined;
   window.__saReady = false;
@@ -846,7 +869,7 @@ async function refreshTrunkFlag() {
 void refreshTrunkFlag();
 watch(() => store.spec.module?.repo, () => { void refreshTrunkFlag(); });
 
-const pathLabel = computed(() => props.pkg.dir.split('/').slice(-2).join('/'));
+const pathLabel = computed(() => splitPath(props.pkg.dir).slice(-2).join('/'));
 const pageCount = computed(() => (Array.isArray(store.spec.screens) ? store.spec.screens.length : 0));
 const reveal = () => window.sa.revealInFinder(props.pkg.specPath);
 async function doSave() { if (await save()) flash(t('已保存')); }

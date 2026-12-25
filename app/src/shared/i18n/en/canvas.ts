@@ -564,4 +564,8 @@ export default {
   '每张图建一个页面，之后选接口、连线': 'Each image becomes a page; then choose APIs and link them',
   '或双击空白处新建空白页面': 'Or double-click empty space for a blank page',
   '稍后再拆': 'Split Later',
+  '⌘.': '⌘.',
+  '⌘,': '⌘,',
+  '这种图片（HEIC / TIFF）在 Windows 上打不开，请先转成 PNG 或 JPG': 'HEIC and TIFF images can’t be opened on Windows. Convert to PNG or JPG first',
+  '{id} 是 Windows 的保留名，不能做页面 id': '{id} is a reserved name on Windows and can’t be a page ID',
 } as Record<string, string>;
