@@ -47,8 +47,13 @@ export const pdfImport = reactive<{ state: PdfImportState | null }>({ state: nul
 /** 打开弹窗，等用户确认（返回结果）或取消（返回 null）。 */
 export function openPdfImport(opts: Omit<PdfImportState, 'resolve'>): Promise<PdfImportResult | null> {
   return new Promise((resolve) => {
-    pdfImport.state = { ...opts, resolve: (r) => { pdfImport.state = null; resolve(r); } };
+    // open-first：弹窗留着转圈，打开完由调用方 closePdfImport()
+    pdfImport.state = { ...opts, resolve: (r) => { if (r?.action !== 'open-first') closePdfImport(); resolve(r); } };
   });
+}
+
+export function closePdfImport(): void {
+  pdfImport.state = null;
 }
 
 /** 默认怎么处理每页：画布里且当前包还没页面 → 第 1 页导入当前包，其余新建；其他情况全部新建。 */

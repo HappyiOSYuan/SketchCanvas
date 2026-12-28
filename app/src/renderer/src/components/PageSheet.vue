@@ -20,6 +20,7 @@ import DirPicker from './DirPicker.vue';
 import FilePicker from './FilePicker.vue';
 import ImageViewer from './ImageViewer.vue';
 import Icon from './Icon.vue';
+import ActionBtn from './ActionBtn.vue';
 import LinkForm from './LinkForm.vue';
 import SheetApis from './SheetApis.vue';
 import SheetMore from './SheetMore.vue';
@@ -52,8 +53,8 @@ async function makeVariantOfDup() {
   const s = screen.value;
   const target = dupTarget.value;
   if (!s || !target) return;
-  idError.value = '';
   await setVariantOf(s.id, target, { forceRename: true, focusWhen: true });
+  idError.value = '';
 }
 function onMain(v: string) {
   const s = screen.value;
@@ -192,11 +193,16 @@ async function applyFocus() {
 watch(() => store.ui.focusTick, () => { void applyFocus(); });
 onMounted(() => { void applyFocus(); });
 
+/** 正在读选来的图 / 读类名的页面 id（系统选择框、选文件面板关掉以后按钮接着转） */
+const readingImage = ref<string | null>(null);
+const readingClass = ref<string | null>(null);
 async function onFile(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0];
   (e.target as HTMLInputElement).value = '';
   if (!f || !screen.value) return;
-  try { await replaceDraft(screen.value.id, await fileToPng(f)); } catch { store.toast = t('这张图读不出来'); }
+  const id = screen.value.id;
+  readingImage.value = id;
+  try { await replaceDraft(id, await fileToPng(f)); } catch { store.toast = t('这张图读不出来'); } finally { readingImage.value = null; }
 }
 async function pasteReplace() {
   if (!screen.value) return;
@@ -216,7 +222,9 @@ async function pickFile(rel: string) {
   const s = screen.value;
   const repo = module_.value?.repo;
   if (!s || !repo) return;
-  const names = await window.sa.readTrunkClasses(repo, rel);
+  let names: string[];
+  readingClass.value = s.id;
+  try { names = await window.sa.readTrunkClasses(repo, rel); } finally { readingClass.value = null; }
   if (!names.length) store.toast = t('{file} 里没找到 class / struct', { file: rel });
   setExistingPick(s.id, rel, names[0] ?? '');
   classChoices.value = names;
@@ -299,7 +307,7 @@ function close() { store.ui.sheetId = null; }
             <div class="ex-row">
               <span class="ex-file mono">{{ ex.file || t('还没选文件') }}</span>
               <span class="sp" />
-              <button class="btn sm" :disabled="!module_?.repo" @click="pickingFile = true"><Icon name="folder-open" />{{ ex.file ? t('换文件') : t('选文件') }}</button>
+              <ActionBtn class="sm" icon="folder-open" :busy="readingClass === screen.id" :disabled="!module_?.repo" :run="() => { pickingFile = true; }">{{ ex.file ? t('换文件') : t('选文件') }}</ActionBtn>
             </div>
             <div v-if="ex.file" class="ex-row">
               <span class="hint">{{ t('类名') }}</span>
@@ -321,7 +329,7 @@ function close() { store.ui.sheetId = null; }
         <div class="fld2">
           <div class="field-label"><span>{{ t('页面名称') }} <span class="mono">id</span></span><span class="hint">{{ isVar ? (mainId ? t('不生成类，用 {id} 的类', { id: mainId }) : t('画布里的名字')) : ex ? (ex.class ? t('类名 {name}（已有）', { name: ex.class }) : t('画布里的名字，不生成类名')) : t('类名 GF{name}', { name: `${module_?.prefix}${screen.id}` }) }}</span></div>
           <input v-model="idDraft" class="input mono" :class="{ bad: idError }" data-focus="basic-first" @blur="commitId" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()" />
-          <div v-if="idError" class="lf-hint bad">{{ idError }}<button v-if="dupTarget" class="btn sm dup-btn" data-test="dup-to-variant" @mousedown.prevent @click="makeVariantOfDup">{{ t('设为 {id} 的另一种展示', { id: dupTarget }) }}</button></div>
+          <div v-if="idError" class="lf-hint bad">{{ idError }}<ActionBtn v-if="dupTarget" class="sm dup-btn" data-test="dup-to-variant" :run="makeVariantOfDup" @mousedown.prevent>{{ t('设为 {id} 的另一种展示', { id: dupTarget }) }}</ActionBtn></div>
         </div>
         <div class="fld2" data-test="doc-code">
           <div class="field-label"><span>{{ t('文档编号|字段') }} <span class="mono">code</span></span><span class="hint">{{ t('可选 · 文档里的页面编号，如 G7；说明提到会自动关联') }}</span></div>
@@ -351,8 +359,8 @@ function close() { store.ui.sheetId = null; }
               <template v-else><Icon name="file-x" /><span>{{ draftRel ? t('文件丢失') : draftNone ? t('本页无草稿图') : isEx ? t('无草稿图') : t('还没有草稿图') }}</span></template>
             </div>
             <div class="draft-btns">
-              <button class="btn sm" @click="fileInput?.click()"><Icon name="image" />{{ draftRel ? t('换图…') : t('选图…') }}</button>
-              <button class="btn sm" @click="pasteReplace"><Icon name="copy" />{{ draftRel ? t('粘贴替换') : t('粘贴图') }}</button>
+              <ActionBtn class="sm" icon="image" :busy="readingImage === screen.id" :run="() => fileInput?.click()">{{ draftRel ? t('换图…') : t('选图…') }}</ActionBtn>
+              <ActionBtn class="sm" icon="copy" :run="pasteReplace">{{ draftRel ? t('粘贴替换') : t('粘贴图') }}</ActionBtn>
               <button v-if="!draftRel && !isEx && !draftNone" class="btn sm" data-test="draft-none-on" @click="setDraftNone(screen.id, true)"><Icon name="file-x" />{{ t('本页无草稿图') }}</button>
               <input ref="fileInput" type="file" accept="image/*" hidden @change="onFile" />
             </div>
@@ -370,7 +378,7 @@ function close() { store.ui.sheetId = null; }
               <button class="att-del" :aria-label="t('去掉这张附图（不删文件）')" :title="t('从 spec 去掉（文件不删）')" @click="removeAttachment(screen.id, ai)"><Icon name="x" /></button>
             </div>
           </div>
-          <button class="btn sm" @click="pasteAttachment"><Icon name="copy" />{{ t('粘贴添加') }}</button>
+          <ActionBtn class="sm" icon="copy" :run="pasteAttachment">{{ t('粘贴添加') }}</ActionBtn>
         </div>
         <div v-if="pageNotes.length" class="fld2" data-test="page-notes">
           <div class="field-label"><span>{{ t('说明') }} <span class="mono">notes</span></span><span class="hint">{{ t('挂到本页的需求说明（{n} 条）', { n: pageNotes.length }) }}</span></div>

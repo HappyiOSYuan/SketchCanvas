@@ -3,6 +3,7 @@ import { t } from '../lib/i18n';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { Readiness } from '../lib/readiness';
 import Icon from './Icon.vue';
+import ActionBtn from './ActionBtn.vue';
 import UpdatePill from './UpdatePill.vue';
 import { openSettings } from '../lib/updater';
 
@@ -22,8 +23,14 @@ const props = defineProps<{
   outsideTrunk: boolean;
   /** 待文档接口：数量、徽标文字、悬停列表；没有时为 null */
   pending?: { count: number; text: string; title: string } | null;
+  /** 会读写文件的操作传函数进来，按钮才能等它做完 */
+  save: () => unknown;
+  recheck: () => unknown;
+  reveal: () => unknown;
+  kickoff: () => unknown;
+  home: () => unknown;
 }>();
-const emit = defineEmits<{ togglePanel: []; save: []; recheck: []; reveal: []; kickoff: []; openApis: []; openFlows: []; openNotes: []; home: [] }>();
+const emit = defineEmits<{ togglePanel: []; openApis: []; openFlows: []; openNotes: [] }>();
 
 const menuOpen = ref(false);
 const ok = computed(() => (props.readiness?.designErrors ?? 0) === 0);
@@ -43,11 +50,13 @@ const rest = computed(() => {
   // 顶部只看设计门；写代码前 / 验收前的项留在待办面板里（AI 会在停点问或补）
   return props.compact ? '' : t('查看待办');
 });
-function pick(a: 'recheck' | 'reveal' | 'apis' | 'flows' | 'notes' | 'settings') {
+/** 菜单项做完再收菜单，转圈才看得见 */
+async function runInMenu(fn: () => unknown) {
+  try { await fn(); } finally { menuOpen.value = false; }
+}
+function pick(a: 'apis' | 'flows' | 'notes' | 'settings') {
   menuOpen.value = false;
   if (a === 'settings') openSettings();
-  else if (a === 'recheck') emit('recheck');
-  else if (a === 'reveal') emit('reveal');
   else if (a === 'apis') emit('openApis');
   else if (a === 'notes') emit('openNotes');
   else emit('openFlows');
@@ -60,7 +69,7 @@ const kickTitle = computed(() => {
 
 <template>
   <div class="island left" :class="{ compact }">
-    <button class="home-btn" :title="t('回开始页：打开其他包或新建（有改动先自动保存）')" :aria-label="t('回开始页')" @click="emit('home')"><Icon name="house" /></button>
+    <ActionBtn bare class="home-btn" icon="house" :title="t('回开始页：打开其他包或新建（有改动先自动保存）')" :aria-label="t('回开始页')" :run="home" />
     <span class="name">{{ name }}</span>
     <span v-if="!compact" class="path" :title="pathLabel">{{ pathLabel }}</span>
     <span class="badge">{{ t('{n} 页', { n: pages }) }}</span>
@@ -77,9 +86,9 @@ const kickTitle = computed(() => {
       <Icon name="chevron-down" class="chev" />
     </button>
     <button v-if="pending" class="badge pend" data-test="pending-badge" :title="`${pending.title}\n${t('（点击打开「接口与清单」）')}`" @click="emit('openApis')">{{ compact ? t('{n} 待文档', { n: pending.count }) : pending.text }}</button>
-    <button class="btn sm kick" :class="{ done: copied, 'just-ready': crossed }" :disabled="!ok" :title="kickTitle" @click="emit('kickoff')">
-      <Icon :name="copied ? 'circle-check' : 'copy'" />{{ copied ? t('已复制') : compact ? t('开工指令') : t('复制开工指令') }}
-    </button>
+    <ActionBtn class="sm kick" :class="{ done: copied, 'just-ready': crossed }" :icon="copied ? 'circle-check' : 'copy'" :disabled="!ok" :title="kickTitle" :run="kickoff">
+      {{ copied ? t('已复制') : compact ? t('开工指令') : t('复制开工指令') }}
+    </ActionBtn>
   </div>
   <div v-if="readiness && ok && outsideTrunk" class="kick-note" role="note"><Icon name="triangle-alert" />{{ t('需求包不在 trunk 里，trunk 的 AI 可能读不到') }}</div>
 
@@ -94,15 +103,15 @@ const kickTitle = computed(() => {
           <button data-test="menu-notes" @click="pick('notes')"><Icon name="file-text" />{{ t('说明条目') }}</button>
           <div class="menu-note">{{ t('可选：AI 会在写代码前问你、验收前自己补') }}</div>
           <div class="menu-sep" />
-          <button @click="pick('recheck')"><Icon name="refresh-cw" />{{ t('重新检查') }}</button>
-          <button @click="pick('reveal')"><Icon name="folder-open" />{{ t('在 Finder 中显示') }}</button>
+          <ActionBtn bare icon="refresh-cw" :run="() => runInMenu(recheck)">{{ t('重新检查') }}</ActionBtn>
+          <ActionBtn bare icon="folder-open" :run="() => runInMenu(reveal)">{{ t('在 Finder 中显示') }}</ActionBtn>
           <div class="menu-sep" />
           <button data-test="menu-settings" @click="pick('settings')"><Icon name="settings" />{{ t('设置…') }}<kbd>{{ t('⌘,') }}</kbd></button>
         </div>
       </Transition>
     </div>
-    <button class="btn primary" :disabled="readOnly || saving" :title="dirty ? t('有未保存的修改（⌘S）') : t('保存（⌘S）')" @click="emit('save')">
-      <Icon name="save" />{{ t('保存') }}<Transition name="dot"><span v-if="dirty" class="dirty-dot" :aria-label="t('未保存')">•</span></Transition>
-    </button>
+    <ActionBtn class="primary" icon="save" :busy="saving" :disabled="readOnly" :title="dirty ? t('有未保存的修改（⌘S）') : t('保存（⌘S）')" :run="save">
+      {{ t('保存') }}<Transition name="dot"><span v-if="dirty" class="dirty-dot" :aria-label="t('未保存')">•</span></Transition>
+    </ActionBtn>
   </div>
 </template>

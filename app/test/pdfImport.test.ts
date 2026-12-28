@@ -2,7 +2,7 @@ import { mkdtempSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { defaultRows, filterRows, rowDir, rowErrors, rowStates, summarize } from '../src/renderer/src/lib/pdfImport';
+import { closePdfImport, defaultRows, filterRows, openPdfImport, pdfImport, rowDir, rowErrors, rowStates, summarize } from '../src/renderer/src/lib/pdfImport';
 import { clearInboxItem, createPackageWithInbox, peekInbox, readThumb } from '../src/main/create';
 
 describe('多页 PDF 导入', () => {
@@ -118,5 +118,27 @@ describe('checkRepo', () => {
     expect(r.state).toBe('inside');
     expect(r.root && join(trunk).replace(/\\/g, '/').endsWith(r.root.replace(/^~/, ''))).toBe(true);
     expect(checkRepo(trunk).state).toBe('ok');
+  });
+});
+
+describe('弹窗关闭时机', () => {
+  const open = () => openPdfImport({ pages: [], total: 0, currentName: null, currentEmpty: false });
+
+  it('open-first 返回结果后弹窗留着，closePdfImport 才关', async () => {
+    const p = open();
+    pdfImport.state!.resolve({ current: [], created: [], action: 'open-first' });
+    expect((await p)?.action).toBe('open-first');
+    expect(pdfImport.state).not.toBeNull();
+    closePdfImport();
+    expect(pdfImport.state).toBeNull();
+  });
+
+  it('其它结果当场关', async () => {
+    for (const r of [null, { current: [], created: [], action: 'back' as const }, { current: [0], created: [], action: null }]) {
+      const p = open();
+      pdfImport.state!.resolve(r);
+      expect(await p).toEqual(r);
+      expect(pdfImport.state).toBeNull();
+    }
   });
 });

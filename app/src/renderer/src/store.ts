@@ -48,7 +48,7 @@ interface UIState {
   hoverEdge: string | null;
   selectedEdge: string | null;
   selectedNode: string | null;
-  confirm: { title: string; lines: string[]; okText: string; danger?: boolean; run: () => void } | null;
+  confirm: { title: string; lines: string[]; okText: string; danger?: boolean; run: () => unknown } | null;
   /** 居中大浮窗（更多菜单里的两个窗口）；打开时右侧浮卡和连线气泡暂隐，关闭后恢复 */
   dialog: 'apis' | 'flows' | 'notes' | null;
   /** 说明窗打开后要定位的条目 id（配合 focusTick） */
@@ -595,7 +595,11 @@ export function timeStamp(d = new Date()): string {
   return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
 }
 
-export interface SheetPart { kind: 'page' | 'note'; x: number; y: number; w: number; h: number; attachTo: number | null; png: Uint8Array }
+export interface SheetPart {
+  kind: 'page' | 'note'; x: number; y: number; w: number; h: number; attachTo: number | null; png: Uint8Array;
+  /** 说明框的识别（浮层里可能已经识别过）；不给就现识别 */
+  lines?: () => ReturnType<typeof window.sa.ocrLines>;
+}
 export interface SheetInput {
   /** 原图字节；null = 不存总览图 */
   overview: Uint8Array | null;
@@ -624,7 +628,7 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
 
   const attach = new Map<string, string[]>();
   let noteN = 0;
-  const noteParts: { rel: string; png: Uint8Array; pid?: string }[] = [];
+  const noteParts: { rel: string; png: Uint8Array; pid?: string; lines?: SheetPart['lines'] }[] = [];
   const writes: { rel: string; png: Uint8Array }[] = [];
   for (const i of pageIdx) writes.push({ rel: draftRelOf(ids.get(i)!), png: parts[i].png });
   parts.forEach((p, i) => {
@@ -633,26 +637,33 @@ export async function createPagesFromSheet(input: SheetInput): Promise<string[] 
     const pid = to === undefined ? undefined : ids.get(to);
     const rel = `drafts/notes/${stamp}-${++noteN}.png`;
     writes.push({ rel, png: p.png });
-    noteParts.push({ rel, png: p.png, pid });
+    noteParts.push({ rel, png: p.png, pid, lines: p.lines });
     if (pid) attach.set(pid, [...(attach.get(pid) ?? []), rel]);
   });
   const overviewRel = input.overview ? `drafts/overview/${stamp}.png` : null;
   if (overviewRel && input.overview) writes.push({ rel: overviewRel, png: input.overview });
-  for (const w of writes) {
-    if (!(await window.sa.writeDraft(pkg.dir, w.rel, w.png))) { flash(t('图片写不进 {path}，没有新建页面', { path: w.rel })); return null; }
+  // 写图和说明识别同时进行（识别的并发上限在 lines() 里）。图要全部写完（主进程都登记上了）才往下走
+  const writing = Promise.allSettled(writes.map((w) => window.sa.writeDraft(pkg.dir, w.rel, w.png)));
+  const reading = Promise.all(noteParts.map(async (np) => {
+    try { return await (np.lines ? np.lines() : window.sa.ocrLines(np.png)); } catch { return null; }
+  }));
+  const written = await writing;
+  for (const [i, r] of written.entries()) {
+    if (r.status === 'rejected') throw r.reason;
+    if (!r.value) { flash(t('图片写不进 {path}，没有新建页面', { path: writes[i].rel })); return null; }
   }
 
   // 说明图识别成文字条目（识别是异步的：先识别完再 commit）；没挂页面的也进 module.notes，由检查（S21）提醒
+  const texts = await reading;
   const taken = notesOf(store.spec).map((n) => n.id);
   const noteEntries: Note[] = [];
   let ocrFailed = false;
-  for (const np of noteParts) {
-    let lines: Awaited<ReturnType<typeof window.sa.ocrLines>> = null;
-    try { lines = await window.sa.ocrLines(np.png); } catch { lines = null; }
+  noteParts.forEach((np, k) => {
+    const lines = texts[k];
     if (!lines) ocrFailed = true;
     const es = entriesFromImage(np.rel, lines, np.pid ? [np.pid] : [], taken);
     for (const e of es) { taken.push(e.id); noteEntries.push(e); }
-  }
+  });
 
   // 摆放：中心 y 聚成行、中心 x 聚成列（说明框也参与，上排子页才留在原来那一列）；只留有页面的行 / 列
   const g = gridOf(parts);

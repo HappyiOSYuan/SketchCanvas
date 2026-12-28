@@ -170,6 +170,8 @@ export interface SaApi {
   renderPdf(src: Uint8Array | string): Promise<{ pages: Uint8Array[]; total: number } | null>;
   /** 用 macOS Vision 识别草稿图（包内相对路径）的导航标题；识别不到 / 工具不可用返回 null */
   ocrNavTitle(dir: string, rel: string): Promise<string | null>;
+  /** 识别工具首次运行的预热还没做完（mac），这期间的识别要等它 */
+  ocrWarming(): Promise<boolean>;
   /** 识别一张图（PNG 字节）里的全部文字行（x 为中心、top 为距顶比例，归一化）；工具不可用返回 null */
   ocrLines(png: Uint8Array): Promise<{ text: string; x: number; top: number; h: number }[] | null>;
   /** 识别包内草稿图（相对路径）里的全部文字行；读不到 / 工具不可用返回 null */

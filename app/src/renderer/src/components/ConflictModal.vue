@@ -2,8 +2,14 @@
 import { t } from '../lib/i18n';
 import { onMounted, ref } from 'vue';
 import { keepMine, reloadFromDisk, store } from '../store';
+import ActionBtn from './ActionBtn.vue';
 
 const btn = ref<HTMLButtonElement | null>(null);
+const reloading = ref(false);
+async function reload() {
+  reloading.value = true;
+  try { await reloadFromDisk(); } finally { reloading.value = false; }
+}
 onMounted(() => btn.value?.focus());
 </script>
 
@@ -18,8 +24,8 @@ onMounted(() => btn.value?.focus());
       <footer>
         <span />
         <span style="display: flex; gap: 8px">
-          <button ref="btn" class="btn" @click="keepMine">{{ t('保留我的改动') }}</button>
-          <button class="btn primary" @click="reloadFromDisk">{{ t('重新载入') }}</button>
+          <button ref="btn" class="btn" :disabled="reloading" @click="keepMine">{{ t('保留我的改动') }}</button>
+          <ActionBtn class="primary" :busy="reloading" :run="reload">{{ t('重新载入') }}</ActionBtn>
         </span>
       </footer>
     </div>

@@ -9,6 +9,7 @@ import {
 } from '../store';
 import ImageViewer from './ImageViewer.vue';
 import Icon from './Icon.vue';
+import ActionBtn from './ActionBtn.vue';
 
 const modalGrow = growHooks({ target: '.viewer-img' });
 const closeBtn = ref<HTMLButtonElement | null>(null);
@@ -85,7 +86,7 @@ onMounted(() => { closeBtn.value?.focus(); void focusNote(); });
 
       <div v-if="pendingImages.length" class="nt-banner" data-test="notes-migrate">
         <span>{{ t('有 {n} 张附图还没识别成文字', { n: pendingImages.length }) }}</span>
-        <button class="btn sm primary" :disabled="busy" data-test="notes-recognize" @click="recognize">{{ busy ? t('识别中…') : t('识别成条目') }}</button>
+        <ActionBtn class="sm primary" :busy="busy" data-test="notes-recognize" :run="recognize">{{ busy ? t('识别中…') : t('识别成条目') }}</ActionBtn>
       </div>
 
       <div ref="root" class="nt-scroll">

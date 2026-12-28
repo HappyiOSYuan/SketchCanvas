@@ -5,14 +5,14 @@ import { computed, onMounted, ref } from 'vue';
 import { growHooks } from '../lib/growFrom';
 import { groupChanges, changeText } from '../lib/apiDocChange';
 import { applyApiDoc, flash, openSheet, requestReveal, store } from '../store';
+import ActionBtn from './ActionBtn.vue';
 
 const modalGrow = growHooks({ target: '.modal', allowMenu: true });
-const okBtn = ref<HTMLButtonElement | null>(null);
+const okBtn = ref<InstanceType<typeof ActionBtn> | null>(null);
 onMounted(() => okBtn.value?.focus());
 const d = computed(() => store.ui.apiDocDiff);
 const title = computed(() => (d.value ? t('接口文档换版：{old} → {next}', { old: d.value.oldSource ? baseName(d.value.oldSource) : t('上一版'), next: baseName(d.value.newSource) }) : ''));
 const groups = computed(() => groupChanges(d.value?.changes ?? []));
-const busy = ref(false);
 
 function close() { store.ui.apiDocDiff = null; }
 function goto(id: string) {
@@ -23,13 +23,10 @@ function goto(id: string) {
 }
 async function ok() {
   const cur = d.value;
-  if (!cur || busy.value) return;
-  busy.value = true;
-  try {
-    await applyApiDoc(cur.mode, cur.newSource);
-    close();
-    flash(cur.mode === 'replace' ? t('已换成 {name}，请按变化清单检查受影响的页面', { name: baseName(cur.newSource) }) : t('已确认这一版接口文档'));
-  } finally { busy.value = false; }
+  if (!cur) return;
+  await applyApiDoc(cur.mode, cur.newSource);
+  close();
+  flash(cur.mode === 'replace' ? t('已换成 {name}，请按变化清单检查受影响的页面', { name: baseName(cur.newSource) }) : t('已确认这一版接口文档'));
 }
 </script>
 
@@ -56,7 +53,7 @@ async function ok() {
           <span />
           <span style="display: flex; gap: 8px">
             <button class="btn" @click="close">{{ t('取消') }}</button>
-            <button ref="okBtn" class="btn primary" :disabled="busy" data-test="apidoc-ok" @click="ok">{{ d.mode === 'replace' ? t('替换') : t('确认这一版') }}</button>
+            <ActionBtn ref="okBtn" class="primary" data-test="apidoc-ok" :run="ok">{{ d.mode === 'replace' ? t('替换') : t('确认这一版') }}</ActionBtn>
           </span>
         </footer>
       </div>

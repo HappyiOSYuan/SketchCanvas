@@ -7,10 +7,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { t } from '../lib/i18n';
 import { defaultRows, filterRows, isDirErr, isNameErr, isPrefixErr, isTodoErr, pdfImport, rowDir, rowErrors, rowStates, summarize } from '../lib/pdfImport';
 import type { CreatedPackage, PdfFilter, PdfRow } from '../lib/pdfImport';
+import ActionBtn from './ActionBtn.vue';
 import DirPicker from './DirPicker.vue';
 import Icon from './Icon.vue';
 import { useReducedMotion } from '../lib/useReducedMotion';
 import { useZoomPan } from '../lib/useZoomPan';
+import { prefetchSheet } from '../lib/splitClient';
 
 const st = pdfImport.state!;
 const urls = st.pages.map((p) => URL.createObjectURL(new Blob([p as BlobPart], { type: 'image/png' })));
@@ -34,7 +36,11 @@ async function chooseRepo() {
   const home = await window.sa.homeDir();
   setRepo(tildePath(p, home));
 }
-function fixRepo() { if (repoState.value.root) setRepo(repoState.value.root); }
+async function fixRepo() {
+  if (!repoState.value.root) return;
+  setRepo(repoState.value.root);
+  await checkRepo();
+}
 
 // ---------- 状态 ----------
 type Phase = 'edit' | 'building' | 'done';
@@ -58,7 +64,9 @@ const sum = computed(() => summarize(rows.value.map((r, i) => (built.value[i] ? 
 const builtCount = computed(() => Object.keys(built.value).length);
 const skipCount = computed(() => rows.value.filter((r, i) => r.target === 'skip' && !built.value[i]).length);
 const shown = computed(() => filterRows(rows.value, errs.value, filter.value));
-const locked = computed(() => phase.value === 'building');
+/** 点了「打开第 1 个」：弹窗留着转圈，由调用方打开完再关 */
+const opening = ref(false);
+const locked = computed(() => phase.value === 'building' || opening.value);
 const canGo = computed(() => phase.value === 'edit' && sum.value.created + sum.value.current > 0 && sum.value.errors === 0 && sum.value.todo === 0 && (sum.value.created === 0 || repoOk.value));
 const created = computed<CreatedPackage[]>(() => Object.entries(built.value).map(([i, b]) => ({ name: b.name, dir: b.dir, page: Number(i) })).sort((a, b) => a.page - b.page));
 
@@ -143,6 +151,8 @@ async function create() {
 }
 const currentPages = () => rows.value.flatMap((r, i) => (r.target === 'current' ? [i] : []));
 function finish(action: 'open-first' | 'back' | null) {
+  if (opening.value) return;
+  opening.value = action === 'open-first';
   st.resolve({ current: currentPages(), created: created.value, action });
 }
 function cancel() {
@@ -156,6 +166,9 @@ function toDone() { phase.value = 'done'; }
 const doneThumbs = reactive<Record<number, string>>({});
 watch(phase, async (p) => {
   if (p !== 'done') return;
+  // 「打开第 1 个」要拆的就是这一页（inbox 里原样写的这些字节），趁用户还在看先算上
+  const first = created.value[0];
+  if (first) prefetchSheet(st.pages[first.page]);
   for (const c of created.value) {
     const png = await window.sa.recentThumb(c.dir);
     if (png) doneThumbs[c.page] = URL.createObjectURL(new Blob([png as BlobPart], { type: 'image/png' }));
@@ -227,7 +240,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
           <div v-if="phase !== 'done'" class="pi-repo-chip" :class="{ warn: repoState.state === 'inside' || repoState.state === 'missing' }">
             <span>trunk</span>
             <span class="rp" :title="repo">{{ tildeRepo }}</span>
-            <button class="btn sm" :disabled="locked" @click="chooseRepo">{{ t('更改') }}</button>
+            <ActionBtn class="sm" :disabled="locked" :run="chooseRepo">{{ t('更改') }}</ActionBtn>
           </div>
           <button class="pi-close" :disabled="locked" :aria-label="t('关闭')" @click="cancel"><Icon name="x" /></button>
         </div>
@@ -236,13 +249,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
         <Icon name="triangle-alert" />
         <span>{{ t('检测到上级 trunk 根目录：') }}<span class="rw-fix">{{ repoState.root }}</span></span>
         <span class="sp" />
-        <button class="btn sm warn-solid" @click="fixRepo">{{ t('一键改正为 trunk') }}</button>
-        <button class="btn sm" @click="chooseRepo">{{ t('重新选择') }}</button>
+        <ActionBtn class="sm warn-solid" :run="fixRepo">{{ t('一键改正为 trunk') }}</ActionBtn>
+        <ActionBtn class="sm" :run="chooseRepo">{{ t('重新选择') }}</ActionBtn>
       </div>
       <div v-else-if="phase === 'edit' && repoState.state === 'missing'" class="pi-warn-strip">
         <Icon name="triangle-alert" /><span>{{ t('目录不存在：') }}<span class="rw-fix">{{ repo }}</span></span>
         <span class="sp" />
-        <button class="btn sm" @click="chooseRepo">{{ t('重新选择') }}</button>
+        <ActionBtn class="sm" :run="chooseRepo">{{ t('重新选择') }}</ActionBtn>
       </div>
 
       <!-- 建包进度 -->
@@ -433,15 +446,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
         </div>
         <div class="pi-foot-acts">
           <template v-if="phase === 'done'">
-            <button class="btn" @click="finish('back')">{{ t('回到开始页逐个处理') }}</button>
-            <button class="btn primary" @click="finish('open-first')">{{ t('打开第 1 个「{name}」并拆图', { name: created[0]?.name ?? '' }) }}</button>
+            <ActionBtn :disabled="opening" :run="() => finish('back')">{{ t('回到开始页逐个处理') }}</ActionBtn>
+            <ActionBtn class="primary" data-test="pi-open-first" :busy="opening" :run="() => finish('open-first')">{{ t('打开第 1 个「{name}」并拆图', { name: created[0]?.name ?? '' }) }}</ActionBtn>
           </template>
           <template v-else>
             <button class="btn" :disabled="locked" @click="cancel">{{ t('取消') }}</button>
             <button v-if="failures.length && builtCount" class="btn" :disabled="locked" @click="toDone">{{ t('跳过失败项，查看已建的 {n} 个', { n: builtCount }) }}</button>
-            <button class="btn primary" :disabled="!canGo" @click="create">
+            <ActionBtn class="primary" :busy="phase === 'building'" :disabled="!canGo" :run="create">
               {{ locked ? t('正在建包…') : failures.length ? t('重试新建（{n}）', { n: sum.created }) : sum.created ? t('确定新建（{n}）', { n: sum.created }) : t('确定') }}
-            </button>
+            </ActionBtn>
           </template>
         </div>
       </div>

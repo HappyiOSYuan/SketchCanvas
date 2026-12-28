@@ -5,6 +5,7 @@ import type { ApiDoc } from '../../../shared/api';
 import { apisOf } from '../lib/branches';
 import { chooseApiDoc, screenById, store } from '../store';
 import Icon from './Icon.vue';
+import ActionBtn from './ActionBtn.vue';
 
 type Entry = ApiDoc['entries'][number];
 /** single：「换成文档里的接口」，只能选一个，也不再提供「接口待文档」入口 */
@@ -95,7 +96,7 @@ const chooseDoc = chooseApiDoc;
         <p v-if="store.apiDocState === 'missing'">{{ t('接口文档读不到：') }}<span class="mono">{{ store.apiDocPath }}</span></p>
         <p v-else>{{ t('这个需求包还没有配置接口文档。') }}</p>
         <p v-if="!single" class="pk-hint">{{ t('文档还没给？先点上面的「接口待文档」，写一句用途就行，写代码前再补。') }}</p>
-        <button class="btn" @click="chooseDoc"><Icon name="file-text" />{{ t('选择接口文档（.md）…') }}</button>
+        <ActionBtn icon="file-text" :run="chooseDoc">{{ t('选择接口文档（.md）…') }}</ActionBtn>
       </div>
       <footer>
         <span v-if="store.apiDocState === 'ok' && !single" class="pk-count">{{ t('已选 {n} 个', { n: chosen.length }) }}</span><span v-else />
