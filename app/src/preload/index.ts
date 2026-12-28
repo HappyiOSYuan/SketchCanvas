@@ -75,7 +75,7 @@ const api: SaApi = {
     ipcRenderer.on('lang-changed', h);
     return () => ipcRenderer.removeListener('lang-changed', h);
   },
-  skillPath: () => ipcRenderer.invoke('app:skillPath'),
+  prepareKickoff: (dir) => ipcRenderer.invoke('kickoff:prepare', dir),
 };
 
 contextBridge.exposeInMainWorld('sa', api);

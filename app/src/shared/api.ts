@@ -97,6 +97,8 @@ export interface TestsResult {
 
 export interface TextCheck { checks: GateChecks; draftMissing: string[] }
 
+export type KickoffPrep = { ok: true; skillPath: string | null } | { ok: false; message: string };
+
 export type SaveResult = { ok: true; checks: GateChecks } | { ok: false; code?: string; message: string };
 
 export interface CreateArgs {
@@ -192,8 +194,8 @@ export interface SaApi {
   /** 保存语言设置并立即生效（菜单重建，所有窗口收到 lang-changed） */
   setLang(pref: LangPref): Promise<LangState>;
   onLangChanged(cb: (s: LangState) => void): () => void;
-  /** skill/SKILL.md 的绝对路径（开发 = 仓库内；打包 = $SKETCH_CANVAS_HOME 或 ~/Documents/SketchCanvas） */
-  skillPath(): Promise<string>;
+  /** 复制开工指令前的准备：本机有仓库里的 skill 就返回它的路径；否则把 ai/、plan/ 写进需求包，skillPath 为 null */
+  prepareKickoff(dir: string): Promise<KickoffPrep>;
 }
 
 export const DRAFT_SCHEME = 'sa-draft';

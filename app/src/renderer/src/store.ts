@@ -10,7 +10,7 @@ import { t } from './lib/i18n';
 import { noteIdOfFinding, parseS04, whenFor } from './lib/findings';
 import { addNotesPatches, entriesFromImage, notesOf, renameNoteMarkPatches, unrecognizedAttachments } from './lib/notes';
 import type { Note } from './lib/notes';
-import { inTrunkSpecs, kickoffCommand, tildePath } from './lib/kickoff';
+import { inTrunkSpecs, kickoffCommand, portableKickoffCommand, tildePath } from './lib/kickoff';
 import { GRID, alignRows, alignSnap } from './lib/align';
 import { cardHeight, setDraftAspect } from './lib/draftSize';
 import { PAGE_H, PAGE_W, pageHeights } from './lib/graph';
@@ -514,13 +514,16 @@ export function keepMine() {
 
 export const designErrorCount = computed(() => (store.checks?.design ?? []).filter((f) => f.level === 'error').length);
 
-export async function kickoffInfo(): Promise<{ text: string; inTrunk: boolean } | null> {
+export async function kickoffInfo(): Promise<{ text: string; inTrunk: boolean; portable: boolean } | { error: string } | null> {
   const pkg = store.pkg;
   if (!pkg) return null;
   const m = store.spec.module;
   const home = await window.sa.homeDir();
-  const skillPath = await window.sa.skillPath();
-  return { text: kickoffCommand(m?.name ?? '', pkg.dir, skillPath), inTrunk: inTrunkSpecs(pkg.dir, m?.repo ?? '', home) };
+  const prep = await window.sa.prepareKickoff(pkg.dir);
+  if (!prep.ok) return { error: prep.message };
+  const name = m?.name ?? '';
+  const text = prep.skillPath ? kickoffCommand(name, pkg.dir, prep.skillPath) : portableKickoffCommand(name, pkg.dir);
+  return { text, inTrunk: inTrunkSpecs(pkg.dir, m?.repo ?? '', home), portable: !prep.skillPath };
 }
 
 let kickoffTimer: ReturnType<typeof setTimeout> | undefined;
@@ -531,11 +534,12 @@ export async function copyKickoff(): Promise<boolean> {
   if (designErrorCount.value > 0) { flash(t('设计门还差 {n} 项，清零后才能复制开工指令', { n: designErrorCount.value })); return false; }
   if (store.dirty && !(await save())) { flash(t('保存失败，没有复制开工指令（保存修好后再试）')); return false; }
   const info = await kickoffInfo();
+  if (info && 'error' in info) { flash(t('开工文件写不进需求包，没有复制：{reason}', { reason: info.error })); return false; }
   if (!info || !(await window.sa.writeClipboard(info.text))) { flash(t('写剪贴板失败，没有复制')); return false; }
   store.ui.kickoffCopied = true;
   clearTimeout(kickoffTimer);
   kickoffTimer = setTimeout(() => { store.ui.kickoffCopied = false; }, 2000);
-  flash(t('已复制开工指令：直接粘贴到 trunk 的 AI 会话'));
+  flash(info.portable ? t('已复制开工指令：粘贴给能读写工程文件的 AI') : t('已复制开工指令：直接粘贴到 trunk 的 AI 会话'));
   return true;
 }
 

@@ -6,6 +6,12 @@ export function kickoffCommand(moduleName: string, pkgDir: string, skillPath: st
   return `按需求包新建 ${moduleName}：需求包 ${pkgDir}；按 ${skillPath} 执行。`;
 }
 
+/** 应用自带流程的开工指令（一行）：先读需求包里的 ai/AI_FLOW.md。 */
+export function portableKickoffCommand(moduleName: string, pkgDir: string, platform: string = currentPlatform()): string {
+  const dir = toSlash(pkgDir, platform).replace(/\/+$/, '');
+  return `按需求包新建 ${moduleName.replace(/\s+/g, ' ').trim()}：先读 ${dir}/ai/AI_FLOW.md，照它执行。需求包目录：${dir}`;
+}
+
 /** 展开 ~ 、去掉多余的分隔符与 . 、解开 ..（只做文本层面的规范化，不碰磁盘）。结果用 /；win32 认盘符和 UNC。 */
 export function normPath(p: string, home: string, platform: string = currentPlatform()): string {
   let s = toSlash(p.trim(), platform);

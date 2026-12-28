@@ -102,7 +102,11 @@ jobs:
           $out = "$env:RUNNER_TEMP\selfcheck.json"
           $log = "$env:RUNNER_TEMP\selfcheck.log"
           $err = "$env:RUNNER_TEMP\selfcheck.err.log"
-          $p = Start-Process -FilePath $exe -ArgumentList '--shot', "--selfcheck=$out" -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
+          # 顺带给示例包副本生成 ai/、plan/（中文带空格目录），下一步用
+          $pkg = "$env:RUNNER_TEMP\需求 包\demo"
+          New-Item -ItemType Directory -Force (Split-Path $pkg) | Out-Null
+          Copy-Item "$env:GITHUB_WORKSPACE\examples\demo" $pkg -Recurse -Force
+          $p = Start-Process -FilePath $exe -ArgumentList '--shot', "--selfcheck=$out", "`"--selfcheck-pkg=$pkg`"" -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
           $done = $p.WaitForExit(300000)
           if (-not $done) { $p.Kill($true) }
           # 不论成败都先把日志打出来
@@ -110,6 +114,28 @@ jobs:
           if (-not $done) { throw 'engine self check timed out' }
           if (-not (Test-Path $out)) { throw 'engine self check wrote no result' }
           if (-not (Get-Content $out -Raw -Encoding utf8 | ConvertFrom-Json).ok) { throw 'engine self check failed' }
+
+      # 同事机器上没有 Node：需求包里的 tool.cmd 只靠装好的应用
+      - name: Bundled spec tool
+        id: tool
+        if: ${{ !cancelled() && steps.custom.outcome == 'success' }}
+        run: |
+          $pkg = "$env:RUNNER_TEMP\需求 包\demo"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          if (Get-Command node -ErrorAction SilentlyContinue) { throw 'node still on PATH' }
+          Set-Location $env:RUNNER_TEMP
+          Remove-Item "$pkg\plan", "$pkg\report.md" -Recurse -Force -ErrorAction SilentlyContinue
+          $PSNativeCommandUseErrorActionPreference = $false
+          & "$pkg\ai\tool.cmd" check --gate design
+          if ($LASTEXITCODE -ne 0) { throw "check exit code $LASTEXITCODE" }
+          & "$pkg\ai\tool.cmd" plan
+          if ($LASTEXITCODE -ne 0) { throw "plan exit code $LASTEXITCODE" }
+          foreach ($f in 'report.md', 'plan\plan.md', 'plan\tests.md', 'plan\tests.json') { if (-not (Test-Path "$pkg\$f")) { throw "$f missing" } }
+          # 退出码 1（还有 error）要原样传回
+          Add-Content "$pkg\spec.yaml" "  - { from: Nope, trigger: x, action: push, to: Nope }" -Encoding utf8
+          & "$pkg\ai\tool.cmd" check --gate design
+          if ($LASTEXITCODE -ne 1) { throw "expected exit code 1, got $LASTEXITCODE" }
+          exit 0
 
       - name: Launch and update in place
         if: ${{ !cancelled() && steps.custom.outcome == 'success' }}
