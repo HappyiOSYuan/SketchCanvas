@@ -53,7 +53,9 @@
 
    ![开工指令](docs/images/07-kickoff.png)
 
-6. **AI 执行**：执行流程写在 `skill/SKILL.md`。仓库里提供的是通用模板 `skill/SKILL.template.md`：把它复制为 `skill/SKILL.md`，再把其中 `<尖括号>` 占位（骨架脚本、设计与编码派工方式、评审、编译、安装命令等）改成你自己工程的做法。开工指令里固定引用 `skill/SKILL.md`，所以需要克隆本仓库并安装 spec-core 依赖：
+6. **AI 执行**：复制开工指令时，应用会把执行流程（`ai/AI_FLOW.md`）、格式说明、执行计划（`plan/`）和检查工具写进需求包目录。用任何能读写工程文件的 AI 打开 iOS 工程，粘贴指令就能开始；不需要 Node，也不用克隆本仓库。需求包要放在 AI 读得到的地方（推荐工程的 `ModuleDocs/Specs/` 下）。
+
+   想用自己的流程（例如固定的骨架脚本、多个 AI 分工）：克隆本仓库，把 `skill/SKILL.template.md` 复制为 `skill/SKILL.md`，把其中 `<尖括号>` 占位改成你工程的做法。只要这个文件存在，开工指令就改为引用它，不再写 `ai/`：
 
    ```bash
    git clone <本仓库地址> ~/Documents/SketchCanvas   # 或任意目录

@@ -14,13 +14,14 @@ import type { ChromeMode, ChromeShade } from '../shared/platform';
 import type { ClipboardFileImage } from '../shared/api';
 import { foreignImage, parseFileNameW, uiPlatformOf } from './winShell';
 import type { LangPref, LangState } from '../shared/i18n';
-import type { CanvasFile, CreateArgs, MenuAction, SaveResult } from '../shared/api';
+import type { CanvasFile, CreateArgs, KickoffPrep, MenuAction, SaveResult } from '../shared/api';
 import { writeCanvas } from './canvas';
 import { CloseIntent } from './closeIntent';
 import { initUpdater, updaterCancelInstall, updaterRefresh, updaterWillQuit } from './updater';
 import { saveCopy } from './copy';
 import { checkRepo, createPackage, createPackageWithInbox, peekInbox, readThumb } from './create';
-import { repoRoot, skillPathOf } from './skillHome';
+import { repoRoot } from './skillHome';
+import { skillIn, writeKickoffFiles } from './kickoffFiles';
 import { resolveDraftPath } from './draft';
 import { getLocale, setLocale, t } from './i18n';
 import { readSettings, writeSettings } from './settings';
@@ -460,7 +461,16 @@ function registerIpc() {
     for (const w of BrowserWindow.getAllWindows()) w.webContents.send('lang-changed', langState());
     return langState();
   });
-  ipcMain.handle('app:skillPath', () => skillPathOf(repoRoot({ packaged: app.isPackaged, appPath: app.getAppPath(), env: process.env, home: homedir() })));
+  ipcMain.handle('kickoff:prepare', (_e, dir: string): KickoffPrep => {
+    const skillPath = skillIn(repoRoot({ packaged: app.isPackaged, appPath: app.getAppPath(), env: process.env, home: homedir() }));
+    if (skillPath || isShot) return { ok: true, skillPath }; // 截图模式只读：不写需求包
+    try {
+      writeKickoffFiles(dir, toolTarget());
+    } catch (err) {
+      return { ok: false, message: (err as Error).message };
+    }
+    return { ok: true, skillPath: null };
+  });
 }
 
 /** Windows 上只开一个实例：升级安装会结束安装目录下的所有进程，第二个实例里没保存的改动会丢。 */
@@ -489,7 +499,13 @@ void app.whenReady().then(async () => {
   initUpdater({ settingsFile: settingsFile(), isShot });
   buildMenu();
   const selfCheckOut = isShot ? process.argv.find((a) => a.startsWith('--selfcheck='))?.slice('--selfcheck='.length) : undefined;
-  if (selfCheckOut) { app.exit((await runSelfCheck(selfCheckOut)) ? 0 : 1); return; }
+  if (selfCheckOut) {
+    // 顺带给 --selfcheck-pkg 指的需求包副本生成 ai/ 和 plan/（CI 用来验证装好的程序里的检查命令）
+    const pkg = process.argv.find((a) => a.startsWith('--selfcheck-pkg='))?.slice('--selfcheck-pkg='.length);
+    try { if (pkg) writeKickoffFiles(pkg, toolTarget()); } catch (e) { process.stderr.write(`${String(e)}\n`); app.exit(1); return; }
+    app.exit((await runSelfCheck(selfCheckOut)) ? 0 : 1);
+    return;
+  }
   if (isShot) {
     await runShots({ createWindow, recentFile: recentFile() });
     app.quit();
@@ -506,6 +522,11 @@ app.on('before-quit', () => closeIntent.quitRequested());
 app.on('will-quit', () => { stopWarmup(); updaterWillQuit(); });
 app.on('window-all-closed', () => { if (!isShot && process.platform !== 'darwin') app.quit(); });
 
+
+/** 需求包里的检查命令指向的应用和脚本 */
+function toolTarget() {
+  return { exe: process.execPath, script: join(app.getAppPath(), 'out', 'main', 'spec-tool.js') };
+}
 
 const pdfBinary = () => pdfpagesBinary({ appPath: app.getAppPath(), packaged: app.isPackaged, resourcesPath: process.resourcesPath });
 

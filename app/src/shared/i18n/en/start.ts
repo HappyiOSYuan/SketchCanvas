@@ -134,6 +134,8 @@ export default {
   '保存失败，没有复制开工指令（保存修好后再试）': 'Save failed, so the kickoff prompt wasn’t copied (fix saving and try again)',
   '写剪贴板失败，没有复制': 'Couldn’t write to the clipboard',
   '已复制开工指令：直接粘贴到 trunk 的 AI 会话': 'Kickoff prompt copied. Paste it into your trunk AI session',
+  '已复制开工指令：粘贴给能读写工程文件的 AI': 'Kickoff prompt copied. Paste it into an AI that can read and write your project files',
+  '开工文件写不进需求包，没有复制：{reason}': 'Could not write the kickoff files into the package, nothing was copied: {reason}',
   '草稿图写不进 drafts/，没有新建页面': 'Couldn’t write the draft image to drafts/; no page created',
   '新建页面 {id}': 'Add Page {id}',
   '{id} 标记无草稿图': 'Mark {id} as No Draft Image',

@@ -1,6 +1,9 @@
 [
   { "file": "src/renderer/src/components/DialogNotes.vue", "text": "${} 是包外的已有页面，本期不改", "reason": "写进 spec.yaml 的不做原因" },
   { "file": "src/renderer/src/components/LinkForm.vue", "text": "确定", "reason": "导航栏按钮的默认名，拼进触发词存进 spec" },
+  { "file": "src/main/kickoffFiles.ts", "text": "*", "reason": "写进需求包的脚本内容，读者是 AI，固定中文" },
+  { "file": "src/main/specToolRun.ts", "text": "*", "reason": "命令行工具的输出，同 spec-core 固定中文" },
+  { "file": "src/renderer/src/lib/kickoff.ts", "text": "按需求包新建 ${}：先读 ${}/ai/AI_FLOW.md，照它执行。需求包目录：${}", "reason": "开工指令内容" },
   { "file": "src/renderer/src/lib/kickoff.ts", "text": "按需求包新建 ${}：需求包 ${}；按 ${} 执行。", "reason": "开工指令内容" },
   { "file": "src/renderer/src/lib/trigger.ts", "text": "「${}」", "reason": "触发词，存进 spec" },
   { "file": "src/renderer/src/lib/trigger.ts", "text": "导航栏「${}」", "reason": "触发词，存进 spec" },

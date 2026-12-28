@@ -1,6 +1,6 @@
 # 需求包格式 v1（spec.yaml）
 
-适用：给 iOS 工程新建模块用的需求包。示例均为虚构的「便签」模块（见 `examples/demo/`）。
+适用：给 iOS 工程新建模块用的需求包。示例均为虚构的「便签」模块（仓库里的 `examples/demo/`）。
 
 ## 原则
 1. **只录 AI 推不出来的业务决定**。能推导的不录：类名（`GF` + 前缀 + 页面 id，前缀按你工程的习惯）、VIPER 骨架、请求方式（文档写了）、组件尺寸、工程自己的开发规则。
@@ -127,8 +127,8 @@ screens:
   # 工程里已有、和别处共用的页面：不新建，类名取 existing.class
   - id: PickingSheet                 # 画布里的名字，仍要唯一、用于连线；不拿它生成类名
     existing:
-      file: Modules/领料/GFPickingSheetVC.swift   # .swift / .h / .m，相对 module.repo；画布从工程文件树选，不手打
-      class: GFPickingSheetVC                     # 从文件读出的类名（文件里有多个类时由用户选）
+      file: Modules/便签/GFMemoTagSheetVC.swift   # .swift / .h / .m，相对 module.repo；画布从工程文件树选，不手打
+      class: GFMemoTagSheetVC                     # 从文件读出的类名（文件里有多个类时由用户选）
       change: none                                # none = 只跳转，不改它的代码 | modify = 要改
     note: …                          # change: modify 时必填：要改什么
     draft: drafts/PickingSheet.png   # 可选：参考截图
@@ -269,7 +269,7 @@ apis:
 - `report.md` 顶部写当前接口文档的路径和 sha256 前 12 位；有换版未确认时再加一行「⚠ 接口文档已换版，未确认」。
 
 ### 测试用例（plan/tests.json）
-执行计划（`plan-cli`）除了 `plan/plan.md`，还会生成两份测试用例，**从 spec 里机器能读的规则转出来**，不由编码者按自己的理解写（误读文档时测试也一起误读）：`plan/tests.json`（机读，给执行流程和测试代码用）、`plan/tests.md`（人读，按页面分组，末尾是「人工检查」）。
+执行计划（`plan-cli`，或需求包里的 `ai/tool.sh plan`）除了 `plan/plan.md`，还会生成两份测试用例，**从 spec 里机器能读的规则转出来**，不由编码者按自己的理解写（误读文档时测试也一起误读）：`plan/tests.json`（机读，给执行流程和测试代码用）、`plan/tests.md`（人读，按页面分组，末尾是「人工检查」）。
 
 - 每条用例：`id`、页面、类型、给定（输入 / 返回值）、期望、`source`（spec 里的路径，如 `links[7]`、`screens[2].apis[0].params`）。
 - 五类来源（只用用户写进 spec 的内容）：
@@ -301,7 +301,7 @@ escapes:
     fix: spec                     # spec | rule | code | none
 ```
 - `stage`：断在哪一步（想清楚 / 记下来 / 传给编码者 / 写成代码 / 核对）。`should_catch`：本该拦住它的机制；判断不了写 `none` 并在 `why_missed` 说明。`fix`：改需求包 / 改检查规则或用例生成 / 只改代码 / 无需改。
-- 汇总：`npm run escapes -- <包目录或 escapes.yaml>...`（可传多个包），输出总数、按 stage / should_catch / fix 的计数，以及 `should_catch` 指向某条规则但当时没拦住的条目。没有文件的包跳过并提示。坏条目（缺字段、枚举非法）列在「提示」里，不中断。
+- 汇总：`npm run escapes -- <包目录或 escapes.yaml>...`（可传多个包；需求包里有 `ai/` 时用 `sh ai/tool.sh escapes`，Windows 用 `ai\tool.cmd escapes`），输出总数、按 stage / should_catch / fix 的计数，以及 `should_catch` 指向某条规则但当时没拦住的条目。没有文件的包跳过并提示。坏条目（缺字段、枚举非法）列在「提示」里，不中断。
 - 用途：决定规则的增删。一段时间里没有任何 `should_catch` 指向的规则可以考虑删；反复出现 `should_catch: none` 的类型，说明要加机制。
 
 ### 接口文档解析（通用）

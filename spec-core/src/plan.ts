@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { findEntry, valuesOf } from './apidoc.js';
 import { arr, isObj, jsonSafe } from './util.js';
 import type { Obj } from './util.js';
@@ -16,6 +16,11 @@ import { isPendingApi, kindLabel } from './types.js';
 /** 写进计划和命令里的绝对路径：win32 一律用 /（反斜杠在 markdown 和 Git Bash 里会被吃掉）；其他平台原样。 */
 export const slashPath = (p: string, platform: NodeJS.Platform = process.platform) => (platform === 'win32' ? p.replaceAll('\\', '/') : p);
 const abs = (...parts: string[]) => slashPath(resolve(...parts));
+/** 包内文件（草稿图、附图）写进计划的路径 */
+const pkgFile = (ctx: PlanContext, p: string) => {
+  const dir = ctx.specDir ?? '.';
+  return ctx.portable ? slashPath(relative(resolve(dir), resolve(dir, p))) : abs(dir, p);
+};
 
 export interface PlanContext {
   apiDoc?: ApiDoc | null;
@@ -34,6 +39,8 @@ export interface PlanContext {
   suggestions?: TestSuggestion[];
   /** 测试用例条数（plan-cli 生成 tests.json 后传入） */
   testCount?: { cases: number; manual: number };
+  /** 不依赖本仓库和脚本的流程（给只装了应用的人）：不给骨架脚本，包内文件用相对需求包目录的路径 */
+  portable?: boolean;
 }
 
 export interface Plan { planMd: string; screens: Record<string, string> }
@@ -111,7 +118,7 @@ function notesSection(spec: Spec, id: string, ctx: PlanContext): string[] {
   for (const n of ns) {
     out.push(`### ${n.note.id}`, '');
     const meta: string[] = [];
-    if (n.note.image) meta.push(`图片：${abs(ctx.specDir ?? '.', n.note.image)}`);
+    if (n.note.image) meta.push(`图片：${pkgFile(ctx, n.note.image)}`);
     if (n.moduleScope) meta.push('范围：整个模块');
     if (meta.length) out.push(meta.join('｜'), '');
     if (n.note.ocr === true) out.push('识别未确认：这段文字是识别出来的，和图对不上时以图为准并告诉用户', '');
@@ -216,10 +223,10 @@ function variantLines(spec: Spec, id: string, ctx: PlanContext): string[] {
   if (!vs.length) return [];
   const out: string[] = ['## 多种展示', '', `这页有 ${vs.length + 1} 种展示（同一个类、同一个文件）：在 ${id} 里按下面的 when 分支显示，不要为展示新建类。`, ''];
   for (const v of vs) {
-    const draft = v.draft && v.draft !== 'none' ? `图 ${abs(ctx.specDir ?? '.', v.draft)}` : '无图';
+    const draft = v.draft && v.draft !== 'none' ? `图 ${pkgFile(ctx, v.draft)}` : '无图';
     out.push(`- ${v.id}：${v.when ?? '（未写）'}，${draft}`);
     if (v.note) out.push(`  - 和主页面的差异：${v.note}`);
-    for (const a of arr<string>(v.attachments)) out.push(`  - 附图：${abs(ctx.specDir ?? '.', a)}`);
+    for (const a of arr<string>(v.attachments)) out.push(`  - 附图：${pkgFile(ctx, a)}`);
     const pr = [...arr<string>(v.prompts?.do).map((x) => `do：${x}`), ...arr<string>(v.prompts?.dont).map((x) => `dont：${x}`)];
     for (const x of pr) out.push(`  - ${x}`);
     for (const m of arr<{ when?: string; component: string; text: string }>(v.messages)) out.push(`  - 提示：${dash(m.when)}｜${m.component}｜${String(m.text ?? '').replace(/\n/g, '\\n')}`);
@@ -285,8 +292,8 @@ function existingMd(spec: Spec, s: Screen & { existing: NonNullable<Screen['exis
     out.push('共用页面：停点 1 前不改代码；停点 1 列出要改的文件和改动点，用户确认后才改。', '');
     out.push('## 要改什么', '', s.note ?? '（未写）', '');
   }
-  if (s.draft && s.draft !== 'none') out.push(`参考截图：${abs(ctx.specDir ?? '.', s.draft)}`, '');
-  const att = arr<string>(s.attachments).map((a) => abs(ctx.specDir ?? '.', a));
+  if (s.draft && s.draft !== 'none') out.push(`参考截图：${pkgFile(ctx, s.draft)}`, '');
+  const att = arr<string>(s.attachments).map((a) => pkgFile(ctx, a));
   if (att.length) out.push(`附图：${att.join('、')}（需求说明截图，按图里文字理解）`, '');
   const outLinks = arr<Link>(spec.links).filter((l) => l.from === s.id);
   out.push('## 出边', '');
@@ -306,11 +313,11 @@ function existingMd(spec: Spec, s: Screen & { existing: NonNullable<Screen['exis
 function screenMd(spec: Spec, s: Screen, ctx: PlanContext): string {
   if (isExistingScreen(s)) return existingMd(spec, s, ctx);
   const out: string[] = [];
-  const draft = s.draft === 'none' || !s.draft ? '无草稿图' : abs(ctx.specDir ?? '.', s.draft);
+  const draft = s.draft === 'none' || !s.draft ? '无草稿图' : pkgFile(ctx, s.draft);
   out.push(`# ${s.id}（${className(spec, s.id)}）`, '');
   out.push(`导航标题：${s.title || spec.module.name}｜kind：${s.kind}（${kindLabel(s.kind)}）｜design：${s.design}｜草稿图：${draft}`, '');
   if (s.note) out.push(`备注：${s.note}`, '');
-  const att = arr<string>(s.attachments).map((a) => abs(ctx.specDir ?? '.', a));
+  const att = arr<string>(s.attachments).map((a) => pkgFile(ctx, a));
   if (att.length) out.push(`附图：${att.join('、')}（需求说明截图，按图里文字理解）`, '');
 
   out.push('## 提示词', '');
@@ -511,7 +518,7 @@ export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
   p.push('## 1. 概况', '');
   if (errors > 0) p.push(`未就绪：${errors} 个 error，见 report.md`, '');
   p.push(`- 模块名：${m.name}`, `- repo：${m.repo}`, `- dir：${m.dir}`, `- 页面数：${spec.screens.filter((s) => !isVariantScreen(s)).length}${spec.screens.some(isVariantScreen) ? `（另有 ${spec.screens.filter(isVariantScreen).length} 个是某页的另一种展示，不单独建类）` : ''}`, `- 连线数：${linkCount}`, `- 就绪检查：${errors} 个 error，${warns} 个 warn`);
-  const ovs = arr<string>(m.overviews).map((a) => abs(ctx.specDir ?? '.', a));
+  const ovs = arr<string>(m.overviews).map((a) => pkgFile(ctx, a));
   if (ovs.length) p.push(`- 总览图：${ovs.join('、')}（只作参考，以 spec 为准）`);
   p.push('');
 
@@ -520,7 +527,7 @@ export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
     p.push('## 接口待文档', '', '这些页面先做骨架和界面，Interactor 里的请求等文档到了再写：', '', ...pendings, '');
   }
 
-  p.push('## 2. 骨架命令', '');
+  p.push(ctx.portable ? '## 2. 骨架' : '## 2. 骨架命令', '');
   const repoAbs = expandHome(m.repo);
   const todo = spec.screens.filter((s) => !isExistingScreen(s) && !isVariantScreen(s) && !existing.has(className(spec, s.id)));
   if (todo.length === 0) p.push('无需生成', '');
@@ -531,17 +538,23 @@ export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
       if (!groups.has(d)) groups.set(d, []);
       groups.get(d)!.push(s);
     }
-    p.push('在 repo 根目录执行：', '', '```');
-    for (const [d, ss] of groups) p.push(`Tools/${GENERATOR} ${ss.map((s) => m.prefix + s.id).join(',')} ${abs(repoAbs, d)}`);
-    p.push('```', '');
+    if (ctx.portable) {
+      p.push('照工程里最像的现有 Swift 模块建文件，见 ai/AI_FLOW.md 第 2 步。要建的类和所在目录（相对 repo）：', '');
+      for (const [d, ss] of groups) p.push(`- ${slashPath(d)}：${ss.map((s) => className(spec, s.id)).join('、')}`);
+      p.push('');
+    } else {
+      p.push('在 repo 根目录执行：', '', '```');
+      for (const [d, ss] of groups) p.push(`Tools/${GENERATOR} ${ss.map((s) => m.prefix + s.id).join(',')} ${abs(repoAbs, d)}`);
+      p.push('```', '');
+    }
   }
   p.push('类名：');
   for (const s of spec.screens.filter((x) => !isVariantScreen(x))) p.push(`- ${className(spec, s.id)}${isExistingScreen(s) ? '（工程里已有，不新建）' : existing.has(className(spec, s.id)) ? '（已存在，跳过）' : ''}`);
-  p.push('', '提醒：脚本不改 pbxproj，需要手动加；新文件要 svn add。', '');
+  p.push('', ctx.portable ? '提醒：新文件要加进 Xcode 工程。' : '提醒：脚本不改 pbxproj，需要手动加；新文件要 svn add。', '');
   const shared = spec.screens.filter(isExistingScreen);
   if (shared.length) {
     p.push('## 2a. 工程里已有的页面', '');
-    p.push('这些页面不新建、不进骨架命令；跳到它们的地方直接用它们的类。「要改」的是共用页面：停点 1 前不改代码，停点 1 列出要改的文件和改动点，用户确认后才改；「只跳转」的一行都不改。', '');
+    p.push(`这些页面不新建、不进骨架${ctx.portable ? '' : '命令'}；跳到它们的地方直接用它们的类。「要改」的是共用页面：停点 1 前不改代码，停点 1 列出要改的文件和改动点，用户确认后才改；「只跳转」的一行都不改。`, '');
     for (const s of shared) p.push(`- ${s.id} → ${s.existing.class}（${s.existing.file}）｜${changeText(s)}`);
     p.push('');
   }
@@ -549,11 +562,11 @@ export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
   const variants = spec.screens.filter(isVariantScreen);
   if (variants.length) {
     p.push('## 2b. 多种展示', '');
-    p.push('下面这些「页面」不是新类：它们是主页面的另一种展示（同一个类、同一个文件），不进骨架命令、没有单独的 screens/<id>.md。在主页面里按 when 分支显示；详情见主页面那份 screens 文件的「多种展示」。', '');
+    p.push(`下面这些「页面」不是新类：它们是主页面的另一种展示（同一个类、同一个文件），不进骨架${ctx.portable ? '' : '命令'}、没有单独的 screens/<id>.md。在主页面里按 when 分支显示；详情见主页面那份 screens 文件的「多种展示」。`, '');
     const mains = [...new Set(variants.map((v) => v.variant_of))];
     for (const mid of mains) {
       p.push(`- ${mid}（${className(spec, mid)}）共 ${variantsOf(spec, mid).length + 1} 种展示：`);
-      for (const v of variantsOf(spec, mid)) p.push(`  - ${v.id}：${v.when ?? '（未写）'}，图 ${v.draft && v.draft !== 'none' ? abs(ctx.specDir ?? '.', v.draft) : '无'}`);
+      for (const v of variantsOf(spec, mid)) p.push(`  - ${v.id}：${v.when ?? '（未写）'}，图 ${v.draft && v.draft !== 'none' ? pkgFile(ctx, v.draft) : '无'}`);
     }
     p.push('');
   }
@@ -565,7 +578,7 @@ export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
   p.push('## 4. 方向门', '');
   const dir = spec.screens.filter((s) => !isVariantScreen(s) && s.design === 'directions');
   if (dir.length) {
-    p.push('这些页面先派设计，一次性停下等用户选方向：', '');
+    p.push(ctx.portable ? '这些页面写代码前在停点 1 给布局方案，让用户选：' : '这些页面先派设计，一次性停下等用户选方向：', '');
     for (const s of dir) p.push(`- ${s.id}（${className(spec, s.id)}）`);
     p.push('');
   } else p.push('无，全部照草稿直接做', '');
@@ -615,7 +628,7 @@ export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
   p.push(...(ms.length ? ms.map((t) => `- ${t.id}：${t.reason ?? '（未写原因）'}`) : ['- 无']), '');
 
   p.push('## 7. 决策记录', '');
-  p.push('完成后由主控写进 trunk `.agents/MEMORY.md`。', '');
+  p.push(ctx.portable ? '下面是已经定下的决定，照做；新定的记进 spec.yaml 的 decisions。' : '完成后由主控写进 trunk `.agents/MEMORY.md`。', '');
   const ds = arr<{ about?: string; text?: string; source?: string }>(spec.decisions);
   p.push(...(ds.length ? ds.map((d) => `- ${dash(d.about)}：${dash(d.text)}（${dash(d.source)}）`) : ['- 无']), '');
 
@@ -630,7 +643,7 @@ export function buildPlan(input: Spec, ctx: PlanContext = {}): Plan {
   const qs = ctx.codeQuestions ?? [];
   if (!qs.length) p.push('无', '');
   else {
-    p.push('执行 skill 会把这些改写成选择题问用户：', '');
+    p.push(ctx.portable ? '在停点 1 把这些改写成选择题问用户：' : '执行 skill 会把这些改写成选择题问用户：', '');
     const order = [...spec.screens.map((s) => s.id), ''];
     for (const sid of order) {
       const g = qs.filter((f) => (f.screen ?? '') === sid);
