@@ -10,6 +10,7 @@ import {
 import { tildePath } from '../lib/kickoff';
 import { pendingApis } from '../lib/apiPending';
 import Icon from './Icon.vue';
+import ActionBtn from './ActionBtn.vue';
 
 type Seg = 'todo' | 'suggested' | 'unmounted' | 'all';
 const seg = ref<Seg>('todo');
@@ -52,7 +53,7 @@ async function chooseDoc(kind: 'api_doc' | 'tests') {
   await loadTests();
 }
 /** 原地改了内容（路径没变）：查看变化并确认这一版 */
-function viewChanges() { if (sources.value.api_doc) void proposeApiDoc(sources.value.api_doc, 'confirm'); }
+function viewChanges() { if (sources.value.api_doc) return proposeApiDoc(sources.value.api_doc, 'confirm'); }
 const pendings = computed(() => pendingApis(store.spec));
 function gotoPending(id: string) {
   store.ui.dialog = null;
@@ -93,7 +94,7 @@ const stateLabel = computed<Record<MountState, string>>(() => ({ mounted: t('已
         <span class="tag">{{ t('可选 · AI 会在写代码前问你、验收前自己补') }}</span>
         <span class="src-tag">{{ t('接口与测试条目均由源文件自动识别') }}</span>
         <span class="sp" />
-        <button class="btn" @click="reparse"><Icon name="refresh-cw" />{{ t('重新解析源文件') }}</button>
+        <ActionBtn icon="refresh-cw" :run="reparse">{{ t('重新解析源文件') }}</ActionBtn>
         <button ref="closeBtn" class="btn sm" :aria-label="t('关闭')" @click="store.ui.dialog = null"><Icon name="x" /></button>
       </header>
 
@@ -102,13 +103,13 @@ const stateLabel = computed<Record<MountState, string>>(() => ({ mounted: t('已
           <span class="lt"><Icon name="file-text" /><b>{{ t('接口文档') }}</b><span class="mono pth" :title="store.apiDocPath || sources.api_doc">{{ sources.api_doc || t('还没选') }}</span></span>
           <span v-if="store.apiDocState === 'missing'" class="tag err">{{ t('文件读不到') }}</span>
           <span v-if="apiDocStale" class="tag warn" data-test="apidoc-stale">{{ t('已换版，未确认') }}</span>
-          <button v-if="apiDocStale" class="btn sm" data-test="apidoc-view" @click="viewChanges">{{ t('查看变化') }}</button>
-          <button class="btn sm" @click="chooseDoc('api_doc')">{{ sources.api_doc ? t('更换') : t('选择') }}</button>
+          <ActionBtn v-if="apiDocStale" class="sm" data-test="apidoc-view" :run="viewChanges">{{ t('查看变化') }}</ActionBtn>
+          <ActionBtn class="sm" :run="() => chooseDoc('api_doc')">{{ sources.api_doc ? t('更换') : t('选择') }}</ActionBtn>
         </div>
         <div class="src-box">
           <span class="lt"><Icon name="list-checks" /><b>{{ t('测试清单') }}</b><span class="mono pth" :title="store.tests.path || sources.tests">{{ sources.tests || t('还没选') }}</span></span>
           <span v-if="store.tests.state === 'missing'" class="tag err">{{ t('文件读不到') }}</span>
-          <button class="btn sm" @click="chooseDoc('tests')">{{ sources.tests ? t('更换') : t('选择') }}</button>
+          <ActionBtn class="sm" :run="() => chooseDoc('tests')">{{ sources.tests ? t('更换') : t('选择') }}</ActionBtn>
         </div>
       </div>
 

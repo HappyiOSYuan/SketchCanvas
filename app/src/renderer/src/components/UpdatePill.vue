@@ -32,7 +32,8 @@ const soft = computed(() => updateUi.snap.state.kind === 'error' && updateUi.sna
     :title="text" :aria-label="text" aria-haspopup="dialog" :aria-expanded="updateUi.panelOpen"
     @click="updateUi.panelOpen = !updateUi.panelOpen"
   >
-    <Icon :name="soft ? 'download' : icon" />
+    <span v-if="pillKind === 'dl'" class="ic spin" aria-hidden="true" />
+    <Icon v-else :name="soft ? 'download' : icon" />
     <span v-if="!compact">{{ text }}</span>
     <span v-else-if="pillKind === 'dl'">{{ pct }}%</span>
     <span v-if="pillKind === 'dl'" class="au-bar"><i :style="{ width: pct + '%' }" /></span>

@@ -3,9 +3,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { attachNote, ocrLooksLikePage } from '../lib/splitSheet';
 import type { OcrLine, SheetBox } from '../lib/splitSheet';
 import { t } from '../lib/i18n';
+import ActionBtn from './ActionBtn.vue';
 
 /** 拆图浮层：原图上叠着自动切出的候选框，改完点「建 N 个页面」。框坐标全部用原图像素。 */
-const props = defineProps<{ src: string; width: number; height: number; boxes: SheetBox[]; recognize?: (box: SheetBox) => Promise<OcrLine[] | null>; cancelLabel?: string }>();
+const props = defineProps<{ src: string; width: number; height: number; boxes: SheetBox[]; recognize?: (box: SheetBox) => Promise<OcrLine[] | null>; cancelLabel?: string; busy?: 'confirm' | 'whole' | null; hint?: string }>();
 const emit = defineEmits<{ confirm: [boxes: SheetBox[], saveOverview: boolean]; whole: []; cancel: [] }>();
 
 interface Item { uid: number; x: number; y: number; w: number; h: number; kind: 'page' | 'note'; attachTo: number | null; manual: boolean; touched: boolean; ocr?: boolean }
@@ -97,7 +98,7 @@ const toImg = (e: PointerEvent) => {
   return { x: Math.min(Math.max((e.clientX - r.left) / s, 0), props.width), y: Math.min(Math.max((e.clientY - r.top) / s, 0), props.height) };
 };
 function onDown(e: PointerEvent) {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || props.busy) return;
   const el = e.target as HTMLElement;
   const p = toImg(e);
   const handle = el.closest('.sh') as HTMLElement | null;
@@ -158,7 +159,7 @@ function onUp() {
 }
 
 function confirm() {
-  if (!pageCount.value) return;
+  if (!pageCount.value || props.busy) return;
   const list = items.value;
   emit('confirm', list.map((it) => ({
     x: it.x, y: it.y, w: it.w, h: it.h, kind: it.kind,
@@ -168,6 +169,11 @@ function confirm() {
 
 function onKey(e: KeyboardEvent) {
   const el = e.target as HTMLElement | null;
+  if (props.busy) {
+    // 正在建页面：Esc / Delete 吞掉，免得传到画布
+    if (e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); }
+    return;
+  }
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); emit('cancel'); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && selected.value !== null && !(el && el.tagName === 'SELECT')) {
     e.preventDefault();
@@ -229,7 +235,7 @@ onBeforeUnmount(() => {
           </template>
         </div>
         <div v-if="ghost" class="sbox" :style="{ left: `${ghost.x * scale}px`, top: `${ghost.y * scale}px`, width: `${ghost.w * scale}px`, height: `${ghost.h * scale}px`, pointerEvents: 'none' }" />
-        <div v-if="sel" class="stool" :style="toolStyle" @pointerdown.stop>
+        <div v-if="sel && !busy" class="stool" :style="toolStyle" @pointerdown.stop>
           <span class="seg">
             <button :class="{ on: sel.kind === 'page' }" @click="setKind('page')">{{ t('页面') }}</button>
             <button :class="{ on: sel.kind === 'note' }" @click="setKind('note')">{{ t('说明') }}</button>
@@ -247,11 +253,12 @@ onBeforeUnmount(() => {
     </div>
     <div class="split-foot">
       <span data-test="split-count">{{ t('{pages} 个页面、{notes} 段说明', { pages: pageCount, notes: noteCount }) }}</span>
-      <label><input v-model="saveOverview" type="checkbox" />{{ t('原图存为总览图') }}</label>
+      <label><input v-model="saveOverview" type="checkbox" :disabled="!!busy" />{{ t('原图存为总览图') }}</label>
       <span class="sp" />
-      <button class="btn" @click="emit('whole')">{{ t('整张当一页') }}</button>
-      <button class="btn" @click="emit('cancel')">{{ props.cancelLabel || t('取消') }}</button>
-      <button class="btn primary" :disabled="!pageCount" data-test="split-ok" @click="confirm">{{ t('建 {n} 个页面', { n: pageCount }) }}</button>
+      <span v-if="hint" class="tip" role="status">{{ hint }}</span>
+      <ActionBtn :busy="busy === 'whole'" :disabled="!!busy" :run="() => emit('whole')">{{ t('整张当一页') }}</ActionBtn>
+      <button class="btn" :disabled="!!busy" @click="emit('cancel')">{{ props.cancelLabel || t('取消') }}</button>
+      <ActionBtn class="primary" :busy="busy === 'confirm'" :disabled="!pageCount || !!busy" data-test="split-ok" :run="confirm">{{ t('建 {n} 个页面', { n: pageCount }) }}</ActionBtn>
     </div>
   </div>
 </template>

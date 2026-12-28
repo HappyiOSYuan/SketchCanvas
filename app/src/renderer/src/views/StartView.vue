@@ -5,14 +5,16 @@ import { growHooks } from '../lib/growFrom';
 const modalGrow = growHooks({ target: '.modal' });
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { RecentEntry } from '../../../shared/api';
+import ActionBtn from '../components/ActionBtn.vue';
 import DirPicker from '../components/DirPicker.vue';
 import ConfirmModal from '../components/ConfirmModal.vue';
 import Icon from '../components/Icon.vue';
 import Toast from '../components/Toast.vue';
 import UpdatePill from '../components/UpdatePill.vue';
 import { flash, openDir, params, store } from '../store';
-import { openPdfImport, pdfImport } from '../lib/pdfImport';
+import { closePdfImport, openPdfImport, pdfImport } from '../lib/pdfImport';
 import { pdfBatchGroup } from '../lib/recentBatch';
+import { prefetchSheet, releasePrefetch } from '../lib/splitClient';
 import { locale, t } from '../lib/i18n';
 import { openSettings } from '../lib/updater';
 
@@ -59,7 +61,24 @@ watch(repo, () => { void checkRepo(); });
 // ---------- 最近打开 + 本次 PDF 导入分组 ----------
 const batch = computed(() => pdfBatchGroup(recent.value));
 const nextPending = computed(() => batch.value.group?.next ?? null);
-function openNext() { if (nextPending.value) void openDir(nextPending.value.path); }
+function openNext() { if (nextPending.value) return openDir(nextPending.value.path); }
+/** 下一个待拆图的包：空闲时先把它的第一张算好，点开就出拆图浮层 */
+let idle = 0;
+let gone = false;
+function planPrefetch() {
+  cancelIdleCallback(idle);
+  // 导入弹窗开着时，预取的是它「打开第 1 个」要用的那张，别顶掉
+  if (pdfImport.state) return;
+  const path = nextPending.value?.path;
+  if (!path) { releasePrefetch(); return; }
+  idle = requestIdleCallback(async () => {
+    const [first] = await window.sa.peekInbox(path);
+    if (gone || pdfImport.state || nextPending.value?.path !== path) return;
+    if (first) prefetchSheet(first.png); else releasePrefetch();
+  }, { timeout: 1000 });
+}
+watch([() => nextPending.value?.path, () => !pdfImport.state], planPrefetch);
+onBeforeUnmount(() => { gone = true; cancelIdleCallback(idle); });
 const thumbs = reactive<Record<string, string>>({});
 async function loadThumbs() {
   for (const e of batch.value.group?.items ?? []) {
@@ -98,10 +117,12 @@ function onDocKey(e: KeyboardEvent) { if (e.key === 'Escape' && menu.value) clos
 onMounted(() => { document.addEventListener('mousedown', onDocDown); document.addEventListener('keydown', onDocKey); });
 onBeforeUnmount(() => { document.removeEventListener('mousedown', onDocDown); document.removeEventListener('keydown', onDocKey); });
 async function removeFromList(r: RecentEntry) {
-  closeMenu();
-  await window.sa.recentRemove(r.path);
-  await refreshRecent();
-  flash(t('已从列表移除 {name}', { name: r.name }));
+  // 做完再收菜单，转圈才看得见
+  try {
+    await window.sa.recentRemove(r.path);
+    await refreshRecent();
+    flash(t('已从列表移除 {name}', { name: r.name }));
+  } finally { if (menu.value?.r.path === r.path) closeMenu(); }
 }
 function askTrash(r: RecentEntry) {
   closeMenu();
@@ -137,8 +158,14 @@ async function importPdf(r: { pages: Uint8Array[]; total: number } | null) {
   if (!r || !r.pages.length) { pdfMsg.value = t('PDF 读不出来（加密的 PDF 先解除密码）'); return; }
   const res = await openPdfImport({ pages: r.pages, total: r.total, currentName: null, currentEmpty: false });
   repoSync();
-  await refreshRecent();
-  if (res?.action === 'open-first' && res.created[0]) await openDir(res.created[0].dir);
+  if (res?.action !== 'open-first') { await refreshRecent(); return; }
+  // 弹窗还开着转圈：直接打开，打不开再刷新列表
+  let opened = false;
+  try {
+    if (res.created[0]) opened = await openDir(res.created[0].dir);
+  } finally {
+    try { if (!opened) await refreshRecent(); } finally { closePdfImport(); }
+  }
 }
 /** 弹窗里可能改了 trunk 根目录（写回了 localStorage） */
 function repoSync() {
@@ -147,7 +174,10 @@ function repoSync() {
 }
 async function choosePdf() {
   const p = await window.sa.chooseFile(t('选择 PDF（WPS / Excel 导出，每页一个 sheet）'), ['pdf']);
-  if (p) await importPdf(await window.sa.renderPdf(p));
+  if (!p) return;
+  const r = await window.sa.renderPdf(p);
+  // 不等弹窗关闭：按钮只在选文件和渲染期间转
+  void importPdf(r);
 }
 async function pastePdf() {
   const r = await clipboardPages();
@@ -182,7 +212,11 @@ async function chooseRepo() {
   const p = await window.sa.chooseDirectory(t('选择 trunk 根目录'), repo.value || undefined);
   if (p) saveRepo(tilde(p));
 }
-function fixRepo() { if (repoState.value.root) saveRepo(repoState.value.root); }
+async function fixRepo() {
+  if (!repoState.value.root) return;
+  saveRepo(repoState.value.root);
+  await checkRepo();
+}
 async function chooseOpen() {
   const p = await window.sa.chooseDirectory(t('选择含 spec.yaml 的需求包文件夹'));
   if (p) await openDir(p);
@@ -222,7 +256,7 @@ function when(at: number): string {
           <Icon :name="repoState.state === 'inside' ? 'triangle-alert' : 'folder'" />{{ t('trunk 根目录') }}
         </span>
         <span class="repo-path" :class="{ warn: repoState.state === 'inside' }" :title="repo">{{ repo.trim() || t('未设置') }}</span>
-        <button class="btn sm" @click="chooseRepo">{{ repo.trim() ? t('更改目录') : t('选择目录') }}</button>
+        <ActionBtn class="sm" :run="chooseRepo">{{ repo.trim() ? t('更改目录') : t('选择目录') }}</ActionBtn>
       </div>
       <div class="b-h-right">
         <span><span class="kbd">{{ t('⌘N') }}</span> {{ t('新建') }}</span>
@@ -241,8 +275,8 @@ function when(at: number): string {
           <span class="rw-fix">{{ repoState.root }}</span>
         </div>
         <div class="rw-actions">
-          <button class="btn sm warn-solid" @click="fixRepo">{{ t('一键改正为 trunk') }}</button>
-          <button class="btn sm" @click="chooseRepo">{{ t('重新选择') }}</button>
+          <ActionBtn class="sm warn-solid" :run="fixRepo">{{ t('一键改正为 trunk') }}</ActionBtn>
+          <ActionBtn class="sm" :run="chooseRepo">{{ t('重新选择') }}</ActionBtn>
         </div>
       </div>
     </div>
@@ -250,7 +284,7 @@ function when(at: number): string {
       <div class="b-warn-inner">
         <span class="rw-ic"><Icon name="triangle-alert" /></span>
         <div class="rw-body"><b>{{ t('目录不存在') }}</b><span class="rw-fix">{{ repo }}</span></div>
-        <div class="rw-actions"><button class="btn sm" @click="chooseRepo">{{ t('重新选择') }}</button></div>
+        <div class="rw-actions"><ActionBtn class="sm" :run="chooseRepo">{{ t('重新选择') }}</ActionBtn></div>
       </div>
     </div>
 
@@ -280,7 +314,7 @@ function when(at: number): string {
                   <button class="btn sm" :disabled="!repoOk" :title="repoOk ? '' : t('先设好 trunk 根目录')" @click="picking = true">{{ t('在 trunk 目录树里选') }}</button>
                 </div>
               </div>
-              <button class="btn primary lg" style="flex: none" :disabled="!canCreate" @click="create"><Icon name="plus" />{{ t('创建并进入画布') }}</button>
+              <ActionBtn class="primary lg" style="flex: none" icon="plus" :busy="busy" :disabled="!canCreate" :run="create">{{ t('创建并进入画布') }}</ActionBtn>
             </div>
             <div class="b-blank-meta">
               <div class="out-strip" :class="{ warn: !!outPath.mark }" :title="outPath.head + outPath.mark + outPath.tail">
@@ -306,7 +340,7 @@ function when(at: number): string {
               </div>
               <div class="pdf-act-row">
                 <span class="pdf-hint">{{ t('支持拖入窗口 / ⌘V') }}</span>
-                <button class="btn" @click="choosePdf"><Icon name="file-text" />{{ t('选择 PDF…') }}</button>
+                <ActionBtn icon="file-text" :run="choosePdf">{{ t('选择 PDF…') }}</ActionBtn>
               </div>
             </div>
           </div>
@@ -320,7 +354,7 @@ function when(at: number): string {
             <span class="t"><Icon name="folder-open" />{{ t('打开需求包') }}<span class="sub-count">{{ t('最近打开 · {n} 个', { n: recent.length }) }}</span></span>
             <span class="head-r">
               <span class="open-tip">{{ t('支持任意含 spec.yaml 的文件夹') }}</span>
-              <button class="btn" @click="chooseOpen"><Icon name="folder-open" />{{ t('打开文件夹…') }} <span class="kbd">{{ t('⌘O') }}</span></button>
+              <ActionBtn icon="folder-open" :run="chooseOpen">{{ t('打开文件夹…') }} <span class="kbd">{{ t('⌘O') }}</span></ActionBtn>
             </span>
           </h2>
         </div>
@@ -335,7 +369,7 @@ function when(at: number): string {
                 <span class="badge ok">{{ t('已拆图 {done} / {total}', { done: batch.group.done, total: batch.group.total }) }}</span>
                 <span class="batch-mini-bar"><i :style="{ width: `${(batch.group.done / batch.group.total) * 100}%` }" /></span>
               </div>
-              <button v-if="nextPending" class="btn sm primary" @click="openNext">{{ t('继续拆：{name}', { name: nextPending.name }) }}<Icon name="arrow-right" /></button>
+              <ActionBtn v-if="nextPending" class="sm primary" :run="openNext">{{ t('继续拆：{name}', { name: nextPending.name }) }}<Icon name="arrow-right" /></ActionBtn>
             </div>
             <div class="batch-list">
               <div v-for="r in batch.group.items" :key="r.path" class="batch-row" :class="{ done: !r.pendingSplit, next: r.path === nextPending?.path }">
@@ -349,7 +383,7 @@ function when(at: number): string {
                   </div>
                   <div class="br2" :title="r.path">{{ r.codeDir || tilde(r.path) }}</div>
                 </div>
-                <button class="btn sm" :class="{ primary: r.path === nextPending?.path }" :disabled="r.exists === false" @click="openDir(r.path)">{{ r.pendingSplit ? t('打开并拆图') : t('打开画布') }}</button>
+                <ActionBtn class="sm" :class="{ primary: r.path === nextPending?.path }" :disabled="r.exists === false" :run="() => openDir(r.path)">{{ r.pendingSplit ? t('打开并拆图') : t('打开画布') }}</ActionBtn>
                 <button class="btn sm more-btn" :title="t('更多')" :aria-label="t('更多')" @click="toggleMenu(r, $event)"><Icon name="more-horizontal" /></button>
               </div>
             </div>
@@ -357,8 +391,9 @@ function when(at: number): string {
           <div v-if="!recent.length" class="empty-recent">{{ t('还没有打开过需求包') }}</div>
           <TransitionGroup tag="div" name="recent-list" class="b-recent-grid" @before-leave="pinLeaving">
             <div v-for="r in batch.rest" :key="r.path" class="row-item">
-              <button class="row-btn" :class="{ gone: r.exists === false }" :disabled="r.exists === false" :title="r.path" @click="openDir(r.path)">
+              <ActionBtn v-slot="{ busy: opening }" bare class="row-btn" :class="{ gone: r.exists === false }" :disabled="r.exists === false" :title="r.path" :run="() => openDir(r.path)">
                 <div class="r1">
+                  <span v-if="opening" class="ic spin" aria-hidden="true" />
                   <b>{{ r.name }}</b>
                   <span class="badge">{{ t('{n} 页', { n: r.pages }) }}</span>
                   <span v-if="r.designErrors === 0" class="badge ok">{{ t('设计门通过') }}{{ r.designWarns ? t(' · {n} 警', { n: r.designWarns }) : '' }}</span>
@@ -366,7 +401,7 @@ function when(at: number): string {
                   <span class="when">{{ when(r.openedAt) }}</span>
                 </div>
                 <div class="r2">{{ tilde(r.path) }}</div>
-              </button>
+              </ActionBtn>
               <button class="btn sm more-btn" :title="t('更多')" :aria-label="t('更多')" @click="toggleMenu(r, $event)"><Icon name="more-horizontal" /></button>
             </div>
           </TransitionGroup>
@@ -389,7 +424,7 @@ function when(at: number): string {
   </div>
   <Transition name="menu-pop">
     <div v-if="menu" class="menu row-menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" role="menu">
-      <button role="menuitem" @click="removeFromList(menu.r)"><Icon name="x" />{{ t('从列表移除') }}</button>
+      <ActionBtn bare role="menuitem" icon="x" :run="() => removeFromList(menu!.r)">{{ t('从列表移除') }}</ActionBtn>
       <button role="menuitem" class="danger" :disabled="menu.r.exists === false" :title="menu.r.exists === false ? t('文件夹已不存在') : ''" @click="askTrash(menu.r)"><Icon name="trash-2" />{{ t('删除需求包…') }}</button>
     </div>
   </Transition>

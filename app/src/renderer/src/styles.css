@@ -82,6 +82,17 @@ button { cursor: default; }
 .btn.sm { height: 24px; padding: 0 8px; }
 .btn:focus-visible, .row-btn:focus-visible, .tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+/* 操作中的按钮（ActionBtn）与转圈：忙着不等于不可用，不能淡掉 */
+button.is-busy:disabled { opacity: 1 !important; cursor: progress; }
+.ic.spin { box-sizing: border-box; flex: none; display: inline-block; width: 1em; height: 1em; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+/* 转圈是状态提示，减少动态效果时只放慢不停 */
+@media (prefers-reduced-motion: reduce) { .ic.spin { animation-duration: 1.6s; } }
+/* 拆图处理中：盖住画布，挡住误操作 */
+.split-busy { position: absolute; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(247, 247, 245, 0.6); cursor: progress; -webkit-app-region: no-drag; }
+.split-busy > div { display: flex; align-items: center; gap: 8px; padding: 12px 18px; font-size: 13px; background: var(--bg-surface); border: 1px solid var(--border-base); border-radius: 10px; box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12); }
+.split-busy .ic.spin { font-size: 16px; color: var(--accent); }
+
 .badge {
   display: inline-flex; align-items: center; height: 18px; padding: 0 6px;
   font-size: 11px; font-weight: 500; border-radius: 5px;

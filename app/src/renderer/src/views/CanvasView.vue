@@ -12,6 +12,7 @@ import { MarkerType, VueFlow, useVueFlow } from '@vue-flow/core';
 import type { Edge, Node } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import type { PackageData } from '../../../shared/api';
+import ActionBtn from '../components/ActionBtn.vue';
 import ApiDocDiffModal from '../components/ApiDocDiffModal.vue';
 import ConfirmModal from '../components/ConfirmModal.vue';
 import ConflictModal from '../components/ConflictModal.vue';
@@ -38,10 +39,12 @@ import type { Guides } from '../lib/align';
 import { draftAspectTick, probeDrafts } from '../lib/draftSize';
 import { PAGE_H, PAGE_W, buildEdges, buildGraph, flowBoxes, pageHeights, rectsOverlap } from '../lib/graph';
 import type { EdgeData } from '../lib/graph';
-import { bitmapFrom, cropPng, decodeSheet, fileToPng } from '../lib/image';
-import { inpaint, splitSheet } from '../lib/splitSheet';
+import { cropPng, fileToPng } from '../lib/image';
+import { createLimiter, createSheetCache } from '../lib/sheetCache';
+import { keepPrefetch, releasePrefetch, runSheet } from '../lib/splitClient';
+import type { SheetWork } from '../lib/sheet';
 import { pendingBadge } from '../lib/apiPending';
-import { openPdfImport } from '../lib/pdfImport';
+import { closePdfImport, openPdfImport } from '../lib/pdfImport';
 import type { SheetBox } from '../lib/splitSheet';
 import { inTrunkSpecs } from '../lib/kickoff';
 import { dropTarget, entering } from '../lib/motion';
@@ -493,7 +496,7 @@ function centerPoint() {
 }
 
 // 粘贴 / 拖入的每张图先过自动切框：切出 ≥ 2 块就打开拆图浮层，否则照旧建一页。
-interface SplitState { url: string; w: number; h: number; boxes: SheetBox[]; png: Uint8Array; bitmap: ImageBitmap; clean: ImageBitmap; spot: () => { x: number; y: number }; later: boolean; finish: (made?: boolean) => void }
+interface SplitState { cache: ReturnType<typeof sheetCacheOf>; url: string; w: number; h: number; boxes: SheetBox[]; png: Uint8Array; bitmap: ImageBitmap; clean: ImageBitmap; spot: () => { x: number; y: number }; later: boolean; finish: (made?: boolean) => void }
 const split = ref<SplitState | null>(null);
 const splitView = ref<InstanceType<typeof SplitOverlay> | null>(null);
 let splitDone: Promise<boolean> = Promise.resolve(false);
@@ -507,50 +510,105 @@ const toDataUrl = (png: Uint8Array) => new Promise<string>((resolve, reject) => 
   fr.readAsDataURL(new Blob([png as BlobPart], { type: 'image/png' }));
 });
 
-/** 处理一张图；开了拆图浮层时，等用户处理完（确认 / 整张当一页 / 取消）才返回。返回「是否建了页面」（取消 = false）。 */
-async function importImage(png: Uint8Array, spot: () => { x: number; y: number }, later = false): Promise<boolean> {
-  let sheet: Awaited<ReturnType<typeof decodeSheet>> | null = null;
-  try { sheet = await decodeSheet(png); } catch { sheet = null; }
-  const res = sheet ? splitSheet(sheet) : null;
-  const boxes = res?.boxes ?? [];
-  if (!sheet || boxes.length < 2) { sheet?.bitmap.close(); return !!(await createPageFromImage(png, spot())); }
-  // 页面之间的连线（箭头、虚线）擦掉并按周围补色，裁出来的页面图里不带线；整张存档仍用原图
-  let clean = sheet.bitmap;
-  if (res?.connectors) { try { clean = await bitmapFrom(inpaint(sheet, res.connectors, res.bg), sheet.width, sheet.height); } catch { clean = sheet.bitmap; } }
-  const url = await toDataUrl(png);
-  splitDone = new Promise<boolean>((resolve) => {
-    split.value = { url, w: sheet!.width, h: sheet!.height, boxes, png, bitmap: sheet!.bitmap, clean, spot, later, finish: (made = false) => { sheet!.bitmap.close(); if (clean !== sheet!.bitmap) clean.close(); split.value = null; resolve(made); } };
+/** 正在处理图片的步数：> 0 时画布中央转圈（拆图浮层出来后不显示） */
+const working = ref(0);
+async function whileWorking<T>(fn: () => Promise<T>): Promise<T> {
+  working.value++;
+  try { return await fn(); } finally { working.value--; }
+}
+/** 处理是异步的：期间可能已经离开这个画布，算完的结果不能写进别的包 */
+let gone = false;
+onBeforeUnmount(() => { gone = true; });
+
+/**
+ * 处理一张图；开了拆图浮层时，等用户处理完（确认 / 整张当一页 / 取消）才返回。返回「是否建了页面」（取消 = false）。
+ * laidOut：直接建页要落到画布上，得等画布布好；拆图浮层不用等。
+ */
+async function importImage(png: Uint8Array, spot: () => { x: number; y: number }, later = false, laidOut?: Promise<void>): Promise<boolean> {
+  const dir = store.pkg?.dir;
+  const stale = () => gone || store.pkg?.dir !== dir;
+  const prep = await whileWorking(async () => {
+    const work = await runSheet(png);
+    const drop = () => { work?.bitmap.close(); work?.clean.close(); };
+    if (stale()) { drop(); return false; }
+    if (!work) {
+      await laidOut;
+      return stale() ? false : !!(await createPageFromImage(png, spot()));
+    }
+    const url = await toDataUrl(png);
+    if (stale()) { drop(); return false; }
+    return { work, url };
   });
+  if (typeof prep === 'boolean') return prep;
+  return openSplitOverlay(prep.work, prep.url, png, spot, later);
+}
+/** mac 每次识别起一个进程；Windows 的引擎本来就排队逐个做 */
+const ocrLimit = createLimiter(isWin ? 1 : 3);
+const sheetCacheOf = (clean: ImageBitmap) => createSheetCache(clean, (r) => cropPng(clean, r), (png) => window.sa.ocrLines(png), ocrLimit);
+/** 浮层出来后趁空闲把各框先裁好，一次一个，不挡拖框 */
+function precrop(cache: ReturnType<typeof sheetCacheOf>, boxes: SheetBox[]) {
+  const queue = [...boxes];
+  const step = () => {
+    const b = queue.shift();
+    if (!b || cache.disposed) return;
+    void cache.png(b).catch(() => {}).then(() => { requestIdleCallback(step, { timeout: 500 }); });
+  };
+  requestIdleCallback(step, { timeout: 500 });
+}
+function openSplitOverlay({ bitmap, clean, width, height, boxes }: SheetWork, url: string, png: Uint8Array, spot: () => { x: number; y: number }, later: boolean): Promise<boolean> {
+  const cache = sheetCacheOf(clean);
+  splitDone = new Promise<boolean>((resolve) => {
+    split.value = { cache, url, w: width, h: height, boxes, png, bitmap, clean, spot, later, finish: (made = false) => { cache.dispose(); bitmap.close(); if (clean !== bitmap) clean.close(); split.value = null; splitHint.value = ''; resolve(made); } };
+  });
+  precrop(cache, boxes);
   return splitDone;
 }
+/** 拆图浮层正在建页面：浮层里的操作全部锁住 */
+const splitBusy = ref<'confirm' | 'whole' | null>(null);
+/** 等识别等在首次预热上时，按钮旁说明一下 */
+const splitHint = ref('');
 async function onSplitConfirm(boxes: SheetBox[], saveOverview: boolean) {
   const st = split.value;
-  if (!st) return;
+  if (!st || splitBusy.value) return;
+  splitBusy.value = 'confirm';
   let made = false;
   try {
-    const parts = await Promise.all(boxes.map(async (b) => ({ kind: b.kind, x: b.x, y: b.y, w: b.w, h: b.h, attachTo: b.attachTo ?? null, png: await cropPng(st.clean, b) })));
+    if (boxes.some((b) => b.kind === 'note' && !st.cache.ready(b))) {
+      void window.sa.ocrWarming().then((warming) => { if (warming && split.value === st) splitHint.value = t('首次使用，正在准备文字识别…'); });
+    }
+    const parts = await Promise.all(boxes.map(async (b) => ({ kind: b.kind, x: b.x, y: b.y, w: b.w, h: b.h, attachTo: b.attachTo ?? null, png: await st.cache.png(b), lines: () => st.cache.linesWithRetry(b) })));
     const c = centerPoint();
     const ids = await createPagesFromSheet({ overview: saveOverview ? st.png : null, parts, center: { x: c.x, y: c.y } });
     made = !!ids;
-    if (ids) { await nextTick(); await new Promise((r) => setTimeout(r, 150)); void fit(); }
+    if (ids) {
+      // 等新卡片量出尺寸，适应画布才算得进它们
+      await nextTick();
+      for (let i = 0; i < 20 && !ids.every((id) => (findNode(id)?.dimensions.width ?? 0) > 0); i++) await nextFrame();
+      void fit();
+    }
   } catch { flash(t('这张图裁不出来')); }
   st.finish(made);
+  splitBusy.value = null;
 }
 async function onSplitWhole() {
   const st = split.value;
-  if (!st) return;
-  const id = await createPageFromImage(st.png, st.spot());
-  st.finish(!!id);
+  if (!st || splitBusy.value) return;
+  splitBusy.value = 'whole';
+  let id: string | null = null;
+  try { id = await createPageFromImage(st.png, st.spot()); } finally {
+    st.finish(!!id);
+    splitBusy.value = null;
+  }
 }
 /** 拆图浮层的文字识别兜底：裁出这块图交给主进程 Vision，返回识别出的行（不可用返回 null）。 */
 async function recognizeBox(b: SheetBox) {
   const st = split.value;
   if (!st) return null;
-  return window.sa.ocrLines(await cropPng(st.clean, b));
+  return st.cache.lines(b);
 }
 const onSplitCancel = () => {
   const st = split.value;
-  if (!st) return;
+  if (!st || splitBusy.value) return;
   if (st.later) splitLater = true;
   st.finish();
 };
@@ -568,21 +626,34 @@ function noteTruncated(r: { pages: Uint8Array[]; total: number }) {
 async function importPdfPages(r: { pages: Uint8Array[]; total: number }, spot: (n: number) => () => { x: number; y: number }) {
   const res = await openPdfImport({ pages: r.pages, total: r.total, currentName: store.spec.module?.name ?? t('当前需求包'), currentEmpty: screenIds.value.length === 0 });
   if (!res) return;
-  let n = 0;
-  let allMade = true;
-  await batched(async () => { for (const i of res.current) { if (!(await importImage(r.pages[i], spot(n++)))) allMade = false; } });
-  if (res.action && allMade) {
-    // 完成态里点了「打开第 1 个」/「回到开始页」：先存当前包再离开
-    if (!(await saveBeforeLeave())) return;
-    if (res.action === 'open-first' && res.created[0]) await openDir(res.created[0].dir);
-    else goStart();
-    return;
+  // 点了「打开第 1 个」：弹窗还开着转圈。当前包有页要拆就先关（要在拆图浮层里操作），否则等打开完再关
+  let dialogOpen = res.action === 'open-first';
+  const closeDialog = () => { if (dialogOpen) { dialogOpen = false; closePdfImport(); } };
+  let left = false;
+  try {
+    if (res.current.length) closeDialog();
+    let n = 0;
+    let allMade = true;
+    await batched(async () => { for (const i of res.current) { if (!(await importImage(r.pages[i], spot(n++)))) allMade = false; } });
+    if (res.action && allMade) {
+      // 完成态里点了「打开第 1 个」/「回到开始页」：先存当前包再离开
+      if (!(await saveBeforeLeave())) return;
+      left = true;
+      if (res.action === 'open-first' && res.created[0]) await openDir(res.created[0].dir);
+      else goStart();
+      return;
+    }
+  } finally {
+    closeDialog();
+    // 留在当前画布：弹窗里预取的那张用不上了
+    if (!left) releasePrefetch();
   }
   if (res.created.length) flash(t('新建了 {n} 个需求包：{names}。在开始页「最近打开」里打开，打开时切框', { n: res.created.length, names: res.created.map((c) => c.name).join(t('、')) }));
 }
 
 async function pasteImage() {
-  const r = await clipboardPages();
+  if (working.value || split.value) return;
+  const r = await whileWorking(clipboardPages);
   if (!r) { flash(t('剪贴板里没有图片或 PDF')); return; }
   if ('error' in r) { flash(r.error); return; }
   if (!r.pages.length) { flash(pdfFail()); return; }
@@ -593,7 +664,7 @@ async function pasteImage() {
 const onDrop = (e: DragEvent) => batched(() => dropFiles(e));
 async function dropFiles(e: DragEvent) {
   const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/') || isPdfFile(f) || isForeign(f));
-  if (!files.length) return;
+  if (!files.length || working.value || split.value) return;
   let i = 0;
   const spotAt = (n: number) => () => {
     const c = screenToFlowCoordinate({ x: e.clientX + n * 30, y: e.clientY + n * 30 });
@@ -603,7 +674,7 @@ async function dropFiles(e: DragEvent) {
     if (isForeign(f)) { flash(unsupportedImage()); continue; }
     if (isPdfFile(f)) {
       // PDF：每页高清渲染成图（长边约 4800px），逐页走拆图
-      const r = await window.sa.renderPdf(new Uint8Array(await f.arrayBuffer()));
+      const r = await whileWorking(async () => window.sa.renderPdf(new Uint8Array(await f.arrayBuffer())));
       if (!r || !r.pages.length) { flash(pdfFail()); continue; }
       if (r.pages.length > 1) { await importPdfPages(r, (n) => spotAt(i + n)); i++; continue; }
       noteTruncated(r);
@@ -611,7 +682,7 @@ async function dropFiles(e: DragEvent) {
       continue;
     }
     try {
-      await importImage(await fileToPng(f), spotAt(i));
+      await importImage(await whileWorking(() => fileToPng(f)), spotAt(i));
     } catch { flash(t('这张图读不出来')); }
     i++;
   }
@@ -660,7 +731,7 @@ function runAction(a: MenuAction) {
 
 function onKey(e: KeyboardEvent) {
   const editing = isEditing(e.target);
-  if (store.conflict || split.value || overviewOpen.value) return;
+  if (store.conflict || split.value || working.value || overviewOpen.value) return;
   if (e.key === 'Escape') {
     if (editing) { (e.target as HTMLElement).blur(); return; }
     closeOverlays();
@@ -727,12 +798,14 @@ async function takeInbox() {
   const dir = store.pkg?.dir;
   if (!dir) return;
   const items = await window.sa.peekInbox(dir);
-  if (!items.length) return;
-  await nextTick();
-  await new Promise((r) => setTimeout(r, 200));
+  // 开始页 / 导入弹窗预取过的图，只有正是这个包的第一张才留着
+  if (!items.length) { releasePrefetch(); return; }
+  keepPrefetch(items[0].png);
+  const laidOut = nextTick().then(() => new Promise<void>((r) => setTimeout(r, 200)));
   splitLater = false;
   for (const it of items) {
-    if (await importImage(it.png, centerSpot, true)) await window.sa.clearInboxItem(dir, it.file);
+    if (gone) return;
+    if (await importImage(it.png, centerSpot, true, laidOut)) await window.sa.clearInboxItem(dir, it.file);
     if (splitLater) { splitLater = false; await leaveToStart(); return; }
   }
 }
@@ -929,14 +1002,14 @@ async function doSave() { if (await save()) flash(t('已保存')); }
       :outside-trunk="outsideTrunk"
       :pending="pendingInfo"
       @toggle-panel="store.ui.todoOpen = !store.ui.todoOpen"
-      @save="doSave"
-      @recheck="recheck"
-      @reveal="reveal"
-      @kickoff="copyKickoff"
+      :save="doSave"
+      :recheck="recheck"
+      :reveal="reveal"
+      :kickoff="copyKickoff"
       @open-apis="store.ui.dialog = 'apis'"
       @open-flows="store.ui.dialog = 'flows'"
       @open-notes="openNotes()"
-      @home="leaveToStart"
+      :home="leaveToStart"
     />
     <Transition :css="false" v-bind="todoGrow">
       <TodoPanel v-if="store.ui.todoOpen" :compact="compact" @close="store.ui.todoOpen = false" />
@@ -951,12 +1024,12 @@ async function doSave() { if (await save()) flash(t('已保存')); }
       <div v-if="store.saveError" class="banner" role="alert">
         <Icon name="circle-alert" />
         <span class="msg"><b>{{ t('保存失败：') }}</b>{{ store.saveError }}{{ t('。当前修改仍保留在内存里。') }}</span>
-        <button class="btn sm" @click="doSave"><Icon name="refresh-cw" />{{ t('重试保存') }}</button>
-        <button class="btn sm" @click="saveCopyAs"><Icon name="copy" />{{ t('另存副本…') }}</button>
+        <ActionBtn class="sm" icon="refresh-cw" :busy="store.saving" :run="doSave">{{ t('重试保存') }}</ActionBtn>
+        <ActionBtn class="sm" icon="copy" :run="saveCopyAs">{{ t('另存副本…') }}</ActionBtn>
         <button class="btn sm" :aria-label="t('关闭')" @click="store.saveError = null"><Icon name="x" /></button>
       </div>
     </Transition>
-    <div v-if="!pageCount" class="empty-hint"><Icon name="image" /><b>{{ t('⌘V 粘贴草稿图，或把图片拖进来') }}</b><span>{{ t('每张图建一个页面，之后选接口、连线') }}</span><span>{{ t('或双击空白处新建空白页面') }}</span></div>
+    <div v-if="!pageCount && !working" class="empty-hint"><Icon name="image" /><b>{{ t('⌘V 粘贴草稿图，或把图片拖进来') }}</b><span>{{ t('每张图建一个页面，之后选接口、连线') }}</span><span>{{ t('或双击空白处新建空白页面') }}</span></div>
     <DockBar
       v-model:tool="tool" :zoom="viewport.zoom" :can-undo="store.undoN > 0" :can-redo="store.redoN > 0" :shift="sheetShift"
       @add-page="addBlankPage()" @zoom-in="zoomIn()" @zoom-out="zoomOut()" @fit="fit" @undo="undo()" @redo="redo()"
@@ -969,13 +1042,16 @@ async function doSave() { if (await save()) flash(t('已保存')); }
     </Transition>
     <Transition name="split">
       <SplitOverlay
-        v-if="split" ref="splitView" :src="split.url" :width="split.w" :height="split.h" :boxes="split.boxes" :recognize="recognizeBox" :cancel-label="split.later ? t('稍后再拆') : undefined"
+        v-if="split" ref="splitView" :src="split.url" :width="split.w" :height="split.h" :boxes="split.boxes" :recognize="recognizeBox" :cancel-label="split.later ? t('稍后再拆') : undefined" :busy="splitBusy" :hint="splitHint"
         @confirm="onSplitConfirm" @whole="onSplitWhole" @cancel="onSplitCancel"
       />
     </Transition>
     <Transition :css="false" v-bind="viewerGrow">
       <ImageViewer v-if="overviewOpen && overviewSrcs.length" :srcs="overviewSrcs" :title="t('总览图')" @close="overviewOpen = false" />
     </Transition>
+    <div v-if="working && !split" class="split-busy" role="status">
+      <div><span class="ic spin" aria-hidden="true" />{{ t('正在拆图…') }}</div>
+    </div>
     <ApiDocDiffModal />
     <ConfirmModal />
     <ConflictModal />

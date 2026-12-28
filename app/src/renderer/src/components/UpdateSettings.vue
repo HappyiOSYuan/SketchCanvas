@@ -4,6 +4,7 @@ import { t } from '../lib/i18n';
 import { checkNow, setUpdatePrefs, updateUi, updateVersion } from '../lib/updater';
 import { fmtLastCheck } from '../lib/updateFmt';
 import Icon from './Icon.vue';
+import ActionBtn from './ActionBtn.vue';
 
 /** 设置里的「应用更新」：当前版本、检查更新、自动检查、有新版本时、退出时自动安装。 */
 const prefs = computed(() => updateUi.snap.prefs);
@@ -49,9 +50,9 @@ async function follow() {
         <div class="set-l">Sketch Canvas <span class="mono">{{ updateUi.snap.current }}</span></div>
         <div class="set-sub">{{ lastText }}</div>
       </div>
-      <button type="button" class="btn sm" :disabled="!updateUi.snap.enabled || updateUi.manualChecking" :title="updateUi.snap.enabled ? undefined : t('开发版本不检查更新')" @click="checkNow">
-        <Icon name="refresh-cw" />{{ updateUi.manualChecking ? t('正在检查…') : t('检查更新') }}
-      </button>
+      <ActionBtn class="sm" icon="refresh-cw" :busy="updateUi.manualChecking" :disabled="!updateUi.snap.enabled" :title="updateUi.snap.enabled ? undefined : t('开发版本不检查更新')" :run="checkNow">
+        {{ updateUi.manualChecking ? t('正在检查…') : t('检查更新') }}
+      </ActionBtn>
     </div>
     <div v-if="result" :class="['set-result', result.kind]" role="status">
       <Icon :name="result.kind === 'ok' ? 'circle-check' : result.kind === 'err' ? 'circle-alert' : 'download'" />

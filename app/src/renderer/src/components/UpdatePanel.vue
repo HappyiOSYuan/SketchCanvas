@@ -4,6 +4,7 @@ import { t } from '../lib/i18n';
 import { checkNow, downloadUpdate, openReleasePage, pillKind, restartToUpdate, skipVersion, updateUi, updateVersion } from '../lib/updater';
 import { fmtDay, fmtMb } from '../lib/updateFmt';
 import Icon from './Icon.vue';
+import ActionBtn from './ActionBtn.vue';
 import MdView from './MdView.vue';
 import '../styles/updater.css';
 
@@ -39,14 +40,10 @@ const errView = computed(() => {
 });
 
 const close = () => { updateUi.panelOpen = false; };
-function skip() {
-  if (updateVersion.value) void skipVersion(updateVersion.value);
-  close();
+async function skip() {
+  try { if (updateVersion.value) await skipVersion(updateVersion.value); } finally { close(); }
 }
-function retry() {
-  if (err.value?.phase === 'check') void checkNow();
-  else void downloadUpdate();
-}
+const retry = () => (err.value?.phase === 'check' ? checkNow() : downloadUpdate());
 
 function onDown(e: MouseEvent) {
   const el = e.target as HTMLElement;
@@ -97,9 +94,9 @@ onBeforeUnmount(() => {
         <template v-if="pillKind === 'avail'">
           <p class="au-hint">{{ rel?.size ? t('安装包 {size}，在后台下载，不影响手上的工作。', { size: fmtMb(rel.size) }) : t('在后台下载，不影响手上的工作。') }}</p>
           <div class="au-btns">
-            <button type="button" class="lnk" @click="skip">{{ t('跳过这个版本') }}</button><span class="sp" />
+            <ActionBtn bare class="lnk" :run="skip">{{ t('跳过这个版本') }}</ActionBtn><span class="sp" />
             <button type="button" class="btn" @click="close">{{ t('稍后') }}</button>
-            <button type="button" class="btn primary" @click="downloadUpdate"><Icon name="download" />{{ t('下载更新') }}</button>
+            <ActionBtn class="primary" icon="download" :run="downloadUpdate">{{ t('下载更新') }}</ActionBtn>
           </div>
         </template>
         <template v-else-if="pillKind === 'dl'">
@@ -109,7 +106,7 @@ onBeforeUnmount(() => {
             <p class="au-hint">{{ t('可以继续工作，下载好后会提示重启。') }}</p>
           </div>
           <div class="au-btns">
-            <button type="button" class="lnk" @click="skip">{{ t('跳过这个版本') }}</button><span class="sp" />
+            <ActionBtn bare class="lnk" :run="skip">{{ t('跳过这个版本') }}</ActionBtn><span class="sp" />
             <button type="button" class="btn" @click="close">{{ t('稍后') }}</button>
             <button type="button" class="btn primary" disabled><Icon name="refresh-cw" />{{ t('重启并更新') }}</button>
           </div>
@@ -118,15 +115,15 @@ onBeforeUnmount(() => {
           <p class="au-hint">{{ t('Sketch Canvas 会关闭，换成新版本后自动重新打开。') }}<template v-if="updateUi.snap.prefs.installOnQuit">{{ t('不着急的话，下次退出时也会自动装好。') }}</template></p>
           <p v-if="updateUi.installError" class="au-hint au-bad">{{ updateUi.installError }}</p>
           <div class="au-btns">
-            <button type="button" class="lnk" @click="skip">{{ t('跳过这个版本') }}</button><span class="sp" />
+            <ActionBtn bare class="lnk" :run="skip">{{ t('跳过这个版本') }}</ActionBtn><span class="sp" />
             <button type="button" class="btn" @click="close">{{ t('稍后') }}</button>
-            <button type="button" class="btn primary" @click="restartToUpdate"><Icon name="refresh-cw" />{{ t('重启并更新') }}</button>
+            <ActionBtn class="primary" icon="refresh-cw" :run="restartToUpdate">{{ t('重启并更新') }}</ActionBtn>
           </div>
         </template>
         <div v-else class="au-btns">
-          <button v-if="updateVersion" type="button" class="lnk" @click="skip">{{ t('跳过这个版本') }}</button><span class="sp" />
-          <button type="button" :class="['btn', { primary: !errView?.retry }]" :title="t('在浏览器里打开 GitHub 发布页')" @click="openReleasePage"><Icon name="external-link" />{{ t('下载安装包') }}</button>
-          <button v-if="errView?.retry" type="button" class="btn primary" @click="retry"><Icon name="refresh-cw" />{{ t('重试') }}</button>
+          <ActionBtn v-if="updateVersion" bare class="lnk" :run="skip">{{ t('跳过这个版本') }}</ActionBtn><span class="sp" />
+          <ActionBtn :class="{ primary: !errView?.retry }" icon="external-link" :title="t('在浏览器里打开 GitHub 发布页')" :run="openReleasePage">{{ t('下载安装包') }}</ActionBtn>
+          <ActionBtn v-if="errView?.retry" class="primary" icon="refresh-cw" :run="retry">{{ t('重试') }}</ActionBtn>
         </div>
       </div>
     </div>

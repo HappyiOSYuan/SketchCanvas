@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ParseErrorInfo } from '../../../shared/api';
+import ActionBtn from '../components/ActionBtn.vue';
 import Icon from '../components/Icon.vue';
 import { baseName } from '../../../shared/paths';
 import { t } from '../lib/i18n';
@@ -41,8 +42,8 @@ const open = () => window.sa.openInEditor(props.error.specPath);
         </template>
         <div class="lt err-tip">{{ t('用文本编辑器改好并保存后，这里会自动重新载入；也可以点「重新载入」。画布不会改写这个文件。') }}</div>
         <div class="err-actions">
-          <button class="btn primary" @click="open"><Icon name="external-link" />{{ t('用文本编辑器打开') }}</button>
-          <button class="btn" @click="openDir(error.dir)"><Icon name="refresh-cw" />{{ t('重新载入') }}</button>
+          <ActionBtn class="primary" icon="external-link" :run="open">{{ t('用文本编辑器打开') }}</ActionBtn>
+          <ActionBtn icon="refresh-cw" :run="() => openDir(error.dir)">{{ t('重新载入') }}</ActionBtn>
           <span class="sp" />
           <button class="btn" @click="goStart">{{ t('返回启动页') }}</button>
         </div>

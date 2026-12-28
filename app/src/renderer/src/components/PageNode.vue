@@ -10,6 +10,7 @@ import { fileToPng } from '../lib/image';
 import { dropTarget, entering } from '../lib/motion';
 import { draftBust, flash, openSheet, renameScreen, replaceDraft, store } from '../store';
 import Icon from './Icon.vue';
+import ActionBtn from './ActionBtn.vue';
 import { kindLabel } from '../../../../../spec-core/src/types';
 
 const props = defineProps<{ data: PageData; selected?: boolean }>();
@@ -33,11 +34,13 @@ watch(renaming, (v) => {
 }, { immediate: true });
 
 const fileInput = ref<HTMLInputElement | null>(null);
+const reading = ref(false);
 async function onFile(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0];
   (e.target as HTMLInputElement).value = '';
   if (!f) return;
-  try { await replaceDraft(props.data.id, await fileToPng(f)); } catch { flash(t('这张图读不出来')); }
+  reading.value = true;
+  try { await replaceDraft(props.data.id, await fileToPng(f)); } catch { flash(t('这张图读不出来')); } finally { reading.value = false; }
 }
 async function pasteReplace() {
   const r = await clipboardPng();
@@ -91,8 +94,8 @@ async function finish(save: boolean) {
       <Icon name="file-x" />
       <span>{{ t('草稿图文件丢失') }}</span>
       <span class="miss-btns nodrag nopan">
-        <button class="btn sm" @click.stop="fileInput?.click()" @pointerdown.stop @mousedown.stop>{{ t('重新选择') }}</button>
-        <button class="btn sm" @click.stop="pasteReplace" @pointerdown.stop @mousedown.stop>{{ t('粘贴替换') }}</button>
+        <ActionBtn class="sm" :busy="reading" :run="() => fileInput?.click()" @click.stop @pointerdown.stop @mousedown.stop>{{ t('重新选择') }}</ActionBtn>
+        <ActionBtn class="sm" :run="pasteReplace" @click.stop @pointerdown.stop @mousedown.stop>{{ t('粘贴替换') }}</ActionBtn>
         <input ref="fileInput" type="file" accept="image/*" hidden @change="onFile" />
       </span>
       <span v-if="data.dirTag" class="dir-tag"><Icon name="folder" />{{ data.dirTag }}</span>

@@ -26,7 +26,8 @@ import { getLocale, setLocale, t } from './i18n';
 import { readSettings, writeSettings } from './settings';
 import { parseDocument } from 'yaml';
 import { draftAbs, renameDraftFile, writeDraftFile } from './draftFiles';
-import { navtitleBinary, ocrLines, ocrNavTitle } from './ocr';
+import { isOcrWarming, navtitleBinary, ocrLines, ocrNavTitle, planWarmup, startWarmup, stopWarmup } from './ocr';
+import { useJsEngine } from './engine/select';
 import { filePathsFromPlist, isPdf, pdfpagesBinary, renderPdf } from './pdf';
 import { apiDocAccept, apiDocDiff, checkText, ensureApiDocLock, loadApiDoc, loadTests, openPackage, recheck } from './project';
 import { atomicWrite } from './atomic';
@@ -405,6 +406,7 @@ function registerIpc() {
     try { bytes = new Uint8Array(readFileSync(abs)); } catch { return null; }
     return ocrLines(bytes, { binary: navtitleBinary({ appPath: app.getAppPath(), packaged: app.isPackaged, resourcesPath: process.resourcesPath }) });
   });
+  ipcMain.handle('ocr:warming', () => isOcrWarming());
   ipcMain.handle('ocr:lines', (_e, png: Uint8Array) => ocrLines(png, { binary: navtitleBinary({ appPath: app.getAppPath(), packaged: app.isPackaged, resourcesPath: process.resourcesPath }) }));
   // 剪贴板里的页面图：PDF（Finder 里拷贝的 .pdf 文件，或别的应用拷出的 PDF 数据）每页一张；否则是那张图
   ipcMain.handle('clipboard:readPages', async () => {
@@ -493,13 +495,15 @@ void app.whenReady().then(async () => {
     app.quit();
     return;
   }
-  createWindow({ query: { splash: '1' } });
+  // 识别工具预热（只有 mac 原生引擎需要）：先登记，窗口出来、歇一会儿再跑
+  if (isMac && !useJsEngine()) planWarmup(navtitleBinary({ appPath: app.getAppPath(), packaged: app.isPackaged, resourcesPath: process.resourcesPath }));
+  createWindow({ query: { splash: '1' } }).webContents.once('did-finish-load', () => { setTimeout(() => { void startWarmup(); }, 1500); });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
 app.on('before-quit', () => closeIntent.quitRequested());
 // will-quit 而不是 before-quit：窗口还可能拒绝关闭，那时不能动应用
-app.on('will-quit', () => updaterWillQuit());
+app.on('will-quit', () => { stopWarmup(); updaterWillQuit(); });
 app.on('window-all-closed', () => { if (!isShot && process.platform !== 'darwin') app.quit(); });
 
 
