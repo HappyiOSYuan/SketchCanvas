@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,8 +11,11 @@ const repo = resolve(__dirname, '../..');
 const target = { exe: '/Applications/Sketch Canvas.app/Contents/MacOS/Sketch Canvas', script: '/x/spec-tool.js' };
 const temp = () => mkdtempSync(join(tmpdir(), 'sa-kick-'));
 function demo(name = '包 目录') {
-  const dir = join(temp(), name);
-  cpSync(join(repo, 'examples/demo'), dir, { recursive: true });
+  // 先复制到英文目录再改名：Node 22 的 cpSync 在 Windows 上目标含中文时会写到别处
+  const root = temp();
+  const dir = join(root, name);
+  cpSync(join(repo, 'examples/demo'), join(root, 'copy'), { recursive: true });
+  renameSync(join(root, 'copy'), dir);
   return dir;
 }
 /** 收下命令行输出 */
@@ -28,7 +31,10 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('开工流程的选择', () => {
   it('仓库里有 skill/SKILL.md 走原流程，没有走自带流程', () => {
-    expect(skillIn(repo)).toBe(join(repo, 'skill', 'SKILL.md'));
+    const root = temp();
+    mkdirSync(join(root, 'skill'));
+    writeFileSync(join(root, 'skill/SKILL.md'), '');
+    expect(skillIn(root)).toBe(join(root, 'skill', 'SKILL.md'));
     expect(skillIn(temp())).toBeNull();
   });
   it('指令一行，win32 路径用 /', () => {
